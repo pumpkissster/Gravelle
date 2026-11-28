@@ -6,6 +6,8 @@ import { Dropdown, DropdownDivider, DropdownItem, DropdownPopover, DropdownTrigg
 import { mountOptimizationFilter } from './optimization-filters';
 import { mountIndexScope, mountIndexSpinner, mountLibraryScanOption } from './index-controls';
 import { mountHomeLibraries } from './home-libraries';
+import { mountFormSelect } from './form-select';
+import { boardControls } from './board-controls';
 
 const iconClass = 'size-5 shrink-0 text-foreground-icon-secondary';
 const rowClass = 'min-h-9 text-body-medium';
@@ -83,3 +85,5 @@ window.GravelleAccountMenu = {
 window.GravelleOptimizationFilter = { mount: mountOptimizationFilter };
 window.GravelleIndexControls = { mountScope: mountIndexScope, mountSpinner: mountIndexSpinner, mountLibraryScanOption };
 window.GravelleHomeLibraries = { mount: mountHomeLibraries };
+window.GravelleFormSelect = { mount: mountFormSelect };
+window.GravelleBoardControls = boardControls;

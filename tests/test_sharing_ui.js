@@ -11,6 +11,7 @@ const tick = async () => { for (let i = 0; i < 12; i++) await Promise.resolve();
 class Element {
   constructor(name = 'div') { this.tagName = name.toUpperCase(); this.children = []; this.dataset = {}; this.attributes = {}; this.handlers = new Map(); this.hidden = false; this.disabled = false; this.value = ''; this.textContent = ''; this.className = ''; this.classList = { add: name => { this.className += ' ' + name; } }; this.style = { values: {}, setProperty(name, value) { this.values[name] = value; } }; }
   append(...nodes) { nodes.forEach(node => { node.parentElement = this; this.children.push(node); }); }
+  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   addEventListener(type, callback) { this.handlers.set(type, callback); }
   emit(type, extra = {}) { return this.handlers.get(type)?.({ preventDefault() {}, ...extra }); }
@@ -33,6 +34,8 @@ function fixture({ locked = false, responder, decode, storage = new Map(), reade
   const win = { innerWidth: 1200, innerHeight: 800, location: { pathname: '/share/' + token, href: 'http://192.168.1.2:7878/share/' + token }, navigator: {}, AbortController, Blob, URL: { createObjectURL(blob) { const url = 'blob:private-' + (created.length + 1); created.push({ url, blob }); return url; }, revokeObjectURL(url) { revoked.push(url); } }, sessionStorage: { getItem(name) { return storage.get(name) ?? null; }, setItem(name, value) { storage.set(name, value); written.push({ name, value }); }, removeItem(name) { storage.delete(name); } }, setInterval(fn) { timers.set(++timerIndex, fn); return timerIndex; }, clearInterval(id) { timers.delete(id); }, setTimeout(fn, delay) { timers.set(++timerIndex, fn); timerDelays.set(timerIndex, delay); return timerIndex; }, clearTimeout(id) { timers.delete(id); timerDelays.delete(id); }, addEventListener(type, callback) { this[type] = callback; } };
   const fetch = async (url, options) => { requests.push({ url, options }); if (responder) { const result = await responder(url, options); if (result) return result; } if (url.endsWith('/manifest')) return locked ? response({}, 401) : response(access); if (url.endsWith('/unlock')) return response(access); if (url.endsWith('/logout')) return response({ logged_out: true }); if (/\/pages\/\d+$/.test(url)) return response({}); return response({ status: 'active', requires_password: true }); };
   const crypto = { async decrypt(packet, secret, aad) { decryption.push({ packet, secret, aad }); return decode ? decode(packet, secret, aad) : { data: Uint8Array.of(255, 216, 255), mime: 'image/jpeg' }; } };
+  const bars = [doc.getElementById('toolbar'), doc.getElementById('footer')];
+  doc.getElementById('share-reader').querySelectorAll = () => bars;
   const reader = readerApi.create({ document: doc, window: win, fetch, crypto });
   return { reader, doc, win, nodes, requests, decryption, created, revoked, written, timers, timerDelays, get: id => doc.getElementById(id) };
 }
@@ -510,6 +513,27 @@ test('guest defaults and saved choices are sanitized independently of account pr
   assert.equal(prefs.mode, 'webtoon'); assert.equal(prefs.coverAlone, false); assert.equal(prefs.offset, true);
 });
 
+test('guest toolbar discloses spread settings and Escape closes them without exiting', async () => {
+  const f = fixture();
+  await f.reader.start();
+  const trigger = f.get('share-menu-toggle'), menu = f.get('share-menu');
+  trigger.emit('click');
+  assert.equal(menu.hidden, false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(f.doc.activeElement, f.get('share-cover-alone'));
+  f.get('share-cover-alone').emit('change', { target: { checked: false } });
+  f.get('share-spread-offset').emit('change', { target: { checked: true } });
+  const saved = JSON.parse(f.win.sessionStorage.getItem('gravelle-share-prefs:' + token));
+  assert.equal(saved.coverAlone, false);
+  assert.equal(saved.offset, true);
+  assert.equal(menu.hidden, false);
+  keyboard(f, 'Escape', { target: f.get('share-spread-offset') });
+  assert.equal(menu.hidden, true);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(f.doc.activeElement, trigger);
+  assert.equal(f.get('share-reader').hidden, false);
+});
+
 test('double spreads preserve the cover and reverse the physical pair for RTL with logical navigation', async () => {
   const f = fixture({ responder(url) { if (url.endsWith('/manifest')) return response({ ...access, manifest: { ...access.manifest, reading_mode: 'double', reading_direction: 'rtl', page_count: 6 } }); } });
   await f.reader.start(); assert.equal(f.get('share-image-host').children.length, 1); loaded(f);
@@ -587,13 +611,45 @@ test('closing a scroll share aborts queued images and late decoding cannot refil
 
 test('guest controls support keyboard choices, slider, help and menu toggling without reloading images for theme', async () => {
   const f = fixture(); await f.reader.start(); loaded(f); const requests = f.requests.length;
+  assert.equal(f.get('share-theme').title, '切换为浅色阅读背景');
   f.get('share-theme').emit('click'); assert.equal(f.get('share-reader').dataset.theme, 'light'); assert.equal(f.requests.length, requests);
+  assert.equal(f.get('share-theme').title, '切换为深色阅读背景');
   f.get('share-mode-trigger').emit('keydown', { key: 'End' }); assert.equal(f.doc.activeElement.dataset.value, 'webtoon');
   f.get('share-choice-popover').emit('keydown', { key: 'Escape' }); assert.equal(f.get('share-choice-popover').hidden, true);
   f.doc.activeElement = f.get('share-viewport'); keyboard(f, 'm'); assert.equal(f.get('share-reader').dataset.controls, 'hidden'); keyboard(f, 'm'); assert.equal(f.get('share-reader').dataset.controls, 'visible');
   keyboard(f, '?'); assert.equal(f.get('share-help-panel').hidden, false); keyboard(f, 'Escape'); assert.equal(f.get('share-help-panel').hidden, true);
   f.get('share-page-slider').value = 2; f.get('share-page-slider').emit('change'); await tick(); assert.equal(f.get('share-page-number').value, 3);
   assert.ok(f.written.filter(item => item.name.startsWith('gravelle-share-prefs:')).every(item => !/password|key|session/.test(item.value))); f.reader.reset();
+});
+
+test('reader bars pause automatic hiding only while a mouse hovers', async () => {
+  const f = fixture();
+  await f.reader.start();
+  const activeTimer = () => [...f.timers.keys()].find(id => f.timerDelays.get(id) === 3200);
+  const reader = f.get('share-reader');
+  for (const id of ['toolbar', 'footer']) {
+    assert.ok(activeTimer());
+    const bar = f.get(id);
+    bar.emit('pointerenter', { pointerType: 'touch' });
+    assert.ok(activeTimer());
+    bar.emit('pointerenter', { pointerType: 'mouse' });
+    assert.equal(activeTimer(), undefined);
+    assert.equal(reader.dataset.controls, 'visible');
+    bar.emit('pointerleave', { pointerType: 'mouse' });
+    assert.ok(activeTimer());
+  }
+  const timer = activeTimer();
+  const hide = f.timers.get(timer);
+  f.timers.delete(timer);
+  hide();
+  assert.equal(reader.dataset.controls, 'hidden');
+  keyboard(f, 'm');
+  f.get('toolbar').emit('pointerenter', { pointerType: 'mouse' });
+  keyboard(f, 'm');
+  assert.equal(reader.dataset.controls, 'hidden');
+  keyboard(f, 'm');
+  assert.ok(activeTimer());
+  f.reader.reset();
 });
 
 test('known session expiry clears decrypted media even while a heartbeat is stuck', async () => {

@@ -96,6 +96,8 @@
       preview.rest = side * (bounds.width - inset);
     }
     function resetVisual(clear = true) {
+      origin = null;
+      suppressClick = false;
       returnAnimation?.cancel();
       neighborReturn?.cancel();
       returnAnimation = neighborReturn = null;
@@ -184,7 +186,8 @@
     viewport.addEventListener('pointerdown', event => {
       suppressClick = false;
       if (event.pointerType === 'mouse') origin = null;
-      if (event.pointerType !== 'mouse' || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey ||
+      const invalidButton = event.pointerType === 'mouse' && event.button !== 0;
+      if (!['mouse', 'touch'].includes(event.pointerType) || event.isPrimary === false || invalidButton || event.ctrlKey || event.metaKey || event.altKey ||
           event.target?.closest?.('button:not(.tap-zone), a, input, select, textarea, [contenteditable]')) return;
       const context = getContext();
       if (!context) return;
@@ -193,7 +196,7 @@
         for (const preview of previews.values()) if (preview.ready) { measurePreview(preview); positionPreview(preview); }
       }
       origin = { ...context, id: event.pointerId, x: event.clientX, y: event.clientY, top: viewport.scrollTop,
-        width: viewport.clientWidth, dragged: false, horizontal: false, offset: 0, distance: 0 };
+        width: viewport.clientWidth, pointerType: event.pointerType, dragged: false, horizontal: false, offset: 0, distance: 0 };
     });
     viewport.addEventListener('pointermove', event => {
       if (!origin || origin.id !== event.pointerId) return;
@@ -223,7 +226,7 @@
       }
       const threshold = Math.min(160, Math.max(64, start.width * .12));
       const delta = swipePageDelta({ dx, dy, direction: context.direction, threshold,
-        blocked: context.blocked || event.button !== 0 || (start.dragged && !start.horizontal) });
+        blocked: context.blocked || start.pointerType === 'mouse' && event.button !== 0 || (start.dragged && !start.horizontal) });
       if (delta) {
         slide(start, clampOffset(dx, start.width));
         if (turnPage(delta, start.offset, activePreview?.ready ? activePreview.layer : null)) return;
@@ -268,6 +271,23 @@
     const revision = typeof book.page_revision === 'string' && /^[a-f0-9]{24}$/.test(book.page_revision) ? book.page_revision : '';
     return base + '?width=' + bucket + (revision ? '&v=' + encodeURIComponent(revision) : '');
   }
+  function trackReaderBarHover(bars, onChange) {
+    let hovered = null;
+    for (const bar of bars) {
+      bar.addEventListener('pointerenter', event => {
+        if (event.pointerType !== 'mouse' || hovered === bar) return;
+        hovered = bar;
+        onChange();
+      });
+      bar.addEventListener('pointerleave', event => {
+        if (event.pointerType !== 'mouse' || hovered !== bar) return;
+        hovered = null;
+        onChange();
+      });
+    }
+    return { active: () => hovered !== null, reset() { hovered = null; } };
+  }
+
   function createFullscreen(doc, button, onChange) {
     // A dialog cannot be a fullscreen target. Using the document also keeps
     // secondary reader dialogs, such as the bookmark editor, available.
@@ -338,5 +358,5 @@
       }
     };
   }
-  return { buildSpreads, spreadForPage, visualPages, effectiveMode, effectiveDirection, canScrollPage, createWheelPager, swipePageDelta, bindMousePager, animatePageOffset, pageDimensions, pdfPageWidth, pageSource, createFullscreen };
+  return { buildSpreads, spreadForPage, visualPages, effectiveMode, effectiveDirection, canScrollPage, createWheelPager, swipePageDelta, bindMousePager, animatePageOffset, pageDimensions, pdfPageWidth, pageSource, trackReaderBarHover, createFullscreen };
 }));

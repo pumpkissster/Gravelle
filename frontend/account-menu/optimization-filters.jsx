@@ -19,6 +19,7 @@ export function mountOptimizationFilter(host, label, onChange) {
       <I18nProvider locale="zh-CN">
         <Select
           aria-label={label}
+          variant="comfortable"
           className="optimization-select"
           triggerClassName="optimization-select-trigger"
           popoverClassName="optimization-select-popover"

@@ -15,8 +15,15 @@
   "static/account-menu.js", "static/account-menu.css", "static/account-menu-LICENSE.txt",
   "frontend/account-menu/AGENTS.md", "frontend/account-menu/package.json", "frontend/account-menu/package-lock.json", "frontend/account-menu/tsconfig.json",
   "frontend/account-menu/account-menu.jsx", "frontend/account-menu/account-menu.css", "frontend/account-menu/components/base/dropdown/dropdown.tsx", "frontend/account-menu/components/base/dropdown/menu-styles.ts",
-  "frontend/account-menu/optimization-filters.jsx", "frontend/account-menu/components/base/select/select.tsx", "frontend/account-menu/components/base/input/label.tsx", "frontend/account-menu/components/foundations/scroll-fade/scroll-fade.tsx",
+  "frontend/account-menu/optimization-filters.jsx", "frontend/account-menu/form-select.jsx", "frontend/account-menu/components/base/select/select.tsx", "frontend/account-menu/components/base/input/label.tsx", "frontend/account-menu/components/foundations/scroll-fade/scroll-fade.tsx",
   "frontend/account-menu/index-controls.jsx", "frontend/account-menu/components/base/spinner/spinner.tsx", "frontend/account-menu/components/base/checkbox/checkbox.tsx", "frontend/account-menu/components/base/checkbox/checkbox-glyph.tsx",
+  "frontend/account-menu/board-controls.jsx", "frontend/account-menu/components/base/search-field/search-field.tsx",
+  "frontend/account-menu/components/base/input/input.tsx", "frontend/account-menu/components/base/input/hint-text.tsx",
+  "frontend/account-menu/components/base/buttons/button.tsx", "frontend/account-menu/components/base/buttons/close-button.tsx",
+  "frontend/account-menu/components/base/switch/switch.tsx", "frontend/account-menu/components/base/tabs/tabs.tsx",
+  "frontend/account-menu/components/base/segmented-control/segmented-control.tsx", "frontend/account-menu/components/base/pagination/pagination.tsx",
+  "frontend/account-menu/components/base/toast/toast.tsx", "frontend/account-menu/components/base/notification/notification.tsx",
+  "frontend/account-menu/components/base/avatar/avatar.tsx", "frontend/account-menu/components/foundations/template-copy/template-copy.tsx",
   "frontend/account-menu/home-libraries.jsx", "frontend/account-menu/components/base/carousel/carousel.tsx", "frontend/account-menu/components/base/buttons/icon-button.tsx",
   "frontend/account-menu/components/foundations/direction/direction.tsx", "frontend/account-menu/utils/directional-icon.ts", "frontend/account-menu/utils/scroll-direction.ts",
   "frontend/account-menu/styles/theme.css", "frontend/account-menu/styles/typography.css", "frontend/account-menu/utils/cx.ts", "frontend/account-menu/utils/use-dismiss-on-outside-press.ts",
@@ -60,5 +67,6 @@
   "docs/releases/0.9.6.md",
   "docs/releases/0.9.7.md",
   "docs/releases/0.9.8.md",
+  "docs/releases/0.9.9.md",
   "tests/test_release_assets.py", "tests/test_release_workflow.py", "packaging/source_manifest.json", "packaging/package_source.py", "packaging/check_docker_context.py", "packaging/smoke_image_workers.py"
 ]

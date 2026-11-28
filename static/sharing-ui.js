@@ -45,7 +45,7 @@
     }
     return new URL(path, origin).href;
   }
-  function create({ api, post, isAdmin, toast = () => {}, baseUrl, managementHost, getNetworkSettings = async () => ({}), document: injectedDocument, window: injectedWindow } = {}) {
+  function create({ api, post, isAdmin, toast = () => {}, boardControls, baseUrl, managementHost, getNetworkSettings = async () => ({}), document: injectedDocument, window: injectedWindow } = {}) {
     const doc = injectedDocument || managementHost?.ownerDocument || document; const win = injectedWindow || doc.defaultView || window;
     let generation = 0, createEpoch = 0, managementEpoch = 0, operationEpoch = 0;
     let createBusy = false, managementBusy = false, operationBusy = false, managementActive = false, currentBook = null, pendingOperation = null, timer = null, selectedDays = 1, createFromManagement = false;
@@ -62,7 +62,7 @@
     const form = element('form', 'sharing-form'); form.id = 'sharing-create-form'; const passwordLabel = element('label', 'sharing-field'); passwordLabel.append(element('span', '', '访问密码'));
     const password = element('input'); password.type = 'text'; password.autocomplete = 'off'; password.minLength = 8; password.maxLength = 64; password.placeholder = '留空自动生成'; password.setAttribute('aria-label', '访问密码'); passwordLabel.append(password);
     const daysLabel = element('div', 'sharing-field'); const durationLabel = element('span', '', '有效期'); durationLabel.id = 'sharing-duration-label'; const duration = element('div', 'sharing-duration'); duration.setAttribute('role', 'radiogroup'); duration.setAttribute('aria-labelledby', durationLabel.id);
-    const choices = [1, 3, 7].map(value => {
+    const choices = boardControls ? [] : [1, 3, 7].map(value => {
       const control = button(value + ' 天', () => choose(value)); control.classList.add('sharing-duration-option'); control.setAttribute('role', 'radio'); control.dataset.days = String(value);
       control.addEventListener('keydown', event => {
         const index = [1, 3, 7].indexOf(value); let next;
@@ -75,6 +75,7 @@
       }); duration.append(control); return control;
     });
     daysLabel.append(durationLabel, duration); form.append(passwordLabel, daysLabel);
+    const renderDuration = boardControls?.mountDuration(duration, durationLabel.id, choose);
     const result = element('section', 'sharing-result'); result.hidden = true; const resultTitle = element('h3', '', '分享已创建'); const resultLink = element('input'); resultLink.readOnly = true; resultLink.setAttribute('aria-label', '分享链接'); const resultPassword = element('input'); resultPassword.readOnly = true; resultPassword.setAttribute('aria-label', '分享访问密码'); const resultRule = element('p', 'sharing-hint'); const resultNetworkHint = element('p', 'sharing-hint'); resultNetworkHint.hidden = true;
     const copyAll = button('复制链接和密码', () => {
       const account = generation, epoch = createEpoch;
@@ -96,8 +97,8 @@
     const confirmBody = element('div', 'sharing-body'); const confirmText = element('p', 'sharing-confirm-text'); const operationError = element('p', 'sharing-error'); operationError.setAttribute('role', 'alert'); operationError.hidden = true; confirmBody.append(confirmText, operationError);
     const confirmFooter = element('footer', 'sharing-footer'); const cancelOperation = button('取消', () => closeConfirmation()); const executeOperation = button('关闭分享', runOperation); executeOperation.classList.add('sharing-danger'); confirmFooter.append(cancelOperation, executeOperation); confirm.append(confirmHeader, confirmBody, confirmFooter); doc.body.append(confirm);
 
-    function choose(value) { selectedDays = value; for (const control of choices) { const checked = Number(control.dataset.days) === value; control.setAttribute('aria-checked', String(checked)); control.tabIndex = checked ? 0 : -1; } }
-    function setCreateBusy(value) { createBusy = value; close.disabled = cancel.disabled = submit.disabled = value; for (const control of [password, ...choices]) control.disabled = value; dialog.setAttribute('aria-busy', String(value)); }
+    function choose(value) { selectedDays = value; renderDuration?.(selectedDays, createBusy); for (const control of choices) { const checked = Number(control.dataset.days) === value; control.setAttribute('aria-checked', String(checked)); control.tabIndex = checked ? 0 : -1; } }
+    function setCreateBusy(value) { createBusy = value; close.disabled = cancel.disabled = submit.disabled = value; for (const control of [password, ...choices]) control.disabled = value; renderDuration?.(selectedDays, createBusy); dialog.setAttribute('aria-busy', String(value)); }
     function setOperationBusy(value) { operationBusy = value; confirmClose.disabled = cancelOperation.disabled = executeOperation.disabled = value; confirm.setAttribute('aria-busy', String(value)); }
     function closeCreate(force = false) { if (createBusy && !force) return; createEpoch++; if (dialog.open) dialog.close(); currentBook = null; password.value = resultPassword.value = resultLink.value = ''; createFromManagement = false; if (force) setCreateBusy(false); }
     function closeConfirmation(force = false) { if (operationBusy && !force) return; operationEpoch++; pendingOperation = null; if (confirm.open) confirm.close(); if (force) setOperationBusy(false); }

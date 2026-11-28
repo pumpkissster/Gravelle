@@ -32,8 +32,11 @@
     const host = $('share-image-host'), message = $('share-page-message'), messageText = $('share-page-message-text'), pageRetry = $('share-page-retry');
     const pageInput = $('share-page-number'), pageTotal = $('share-page-total'), previous = $('share-previous'), next = $('share-next'), viewport = $('share-viewport');
     const paged = $('share-paged-view'), scrollView = $('share-scroll-view'), slider = $('share-page-slider'), popup = $('share-choice-popover'), menu = $('share-menu'), help = $('share-help-panel');
+    const spreadToggle = $('share-menu-toggle');
+    const bars = reader.querySelectorAll('.reader-toolbar,.reader-footer');
+    const barHover = Model.trackReaderBarHover(bars, scheduleChrome);
     let key = null, manifest = null, active = false, sequence = 0, page = 0, heartbeat = null, expiryTimer = null, chromeTimer = null, scrollTimer = null, resizeTimer = null, checking = null, stopped = false, isBusy = false;
-    let lifecycle = 0, exitRequested = false, logoutPending = null, unlockPending = null, prefs = readingPrefs(), choice = null, popupOptions = [], touch = null, suppressClickUntil = 0, scrollLoading = false;
+    let lifecycle = 0, exitRequested = false, logoutPending = null, unlockPending = null, prefs = readingPrefs(), choice = null, popupOptions = [], touch = null, mousePager = null, suppressClickUntil = 0, scrollLoading = false;
     let spreads = null, lastMode = 'single', offsets = [0], rowWidth = 0, scrollRestoring = null, dragAnimation = null;
     const media = new Map(), rows = new Map(), sizes = new Map(), controllers = new Set(), failedPages = new Set();
     const wheel = Model.createWheelPager();
@@ -78,9 +81,10 @@
     function clearSession() {
       checking?.controller.abort(); checking = null;
       key = manifest = null; active = false; clearMedia(); sizes.clear(); spreads = null;
+      barHover.reset();
       for (const timer of [expiryTimer, chromeTimer, scrollTimer, resizeTimer]) win.clearTimeout(timer);
       expiryTimer = chromeTimer = scrollTimer = resizeTimer = null; win.clearInterval(heartbeat); heartbeat = null;
-      closeChoice(); menu.hidden = help.hidden = true; touch = null; wheel.reset();
+      closeChoice(); setSpreadOptions(false); help.hidden = true; touch = null; wheel.reset();
       fullscreen.reset();
     }
     function gateState(text, { password = false, retry = false, title = '分享已结束' } = {}) {
@@ -136,14 +140,22 @@
       logoutPending = task; try { await task; } finally { if (logoutPending === task) logoutPending = null; }
     }
     function scheduleChrome() {
-      win.clearTimeout(chromeTimer); if (!active || reader.dataset.controls !== 'visible') return;
+      win.clearTimeout(chromeTimer); if (!active || reader.dataset.controls !== 'visible' || barHover.active()) return;
       chromeTimer = win.setTimeout(() => { if (choice || !menu.hidden || !help.hidden || /INPUT|SELECT/.test(doc.activeElement?.tagName || '')) scheduleChrome(); else setChrome(false); }, 3200);
     }
     function setChrome(visible) {
       win.clearTimeout(chromeTimer); reader.dataset.controls = visible ? 'visible' : 'hidden';
-      for (const node of reader.querySelectorAll?.('.reader-toolbar,.reader-footer,.reader-floating') || []) { if (!visible && node.contains(doc.activeElement)) viewport.focus({ preventScroll: true }); node.inert = !visible; }
-      if (!visible) { closeChoice(); menu.hidden = true; $('share-menu-toggle').setAttribute('aria-expanded', 'false'); }
+      for (const node of bars) { if (!visible && node.contains(doc.activeElement)) viewport.focus({ preventScroll: true }); node.inert = !visible; }
+      if (!visible) { barHover.reset(); closeChoice(); setSpreadOptions(false); }
       else scheduleChrome();
+    }
+    function setSpreadOptions(open, restoreFocus = false) {
+      menu.hidden = !open;
+      spreadToggle.setAttribute('aria-expanded', String(open));
+      if (open) {
+        setChrome(true);
+        $('share-cover-alone').focus({ preventScroll: true });
+      } else if (restoreFocus) spreadToggle.focus({ preventScroll: true });
     }
     function groups() {
       if (!spreads) spreads = Model.buildSpreads(Array.from({ length: manifest.page_count }, (_, index) => sizes.get(index) || {}), { coverAlone: prefs.coverAlone, offset: prefs.offset });
@@ -161,7 +173,7 @@
       pageInput.value = page + 1; pageInput.disabled = !active; slider.value = page; slider.disabled = !active; slider.dir = flow === 'rtl' ? 'rtl' : 'ltr';
       const navigation = previous.closest?.('.page-navigation'); if (navigation) navigation.dir = flow === 'rtl' ? 'rtl' : 'ltr';
       style(slider, '--page-progress', (manifest?.page_count > 1 ? page / (manifest.page_count - 1) * 100 : 0) + '%');
-      pageTotal.textContent = '/ ' + (manifest?.page_count || 0); $('share-floating-page').textContent = (page + 1) + ' / ' + (manifest?.page_count || 0);
+      pageTotal.textContent = '/ ' + (manifest?.page_count || 0);
       previous.disabled = !active || nextIndex(-1) === page; next.disabled = !active || (mode() === 'double' ? Model.spreadForPage(groups(), page) === groups().length - 1 : page === manifest.page_count - 1);
       const previousGlyph = vertical() ? '↑' : flow === 'rtl' ? '→' : '←', nextGlyph = vertical() ? '↓' : flow === 'rtl' ? '←' : '→';
       for (const [button, glyph] of [[previous, previousGlyph], [next, nextGlyph]]) {
@@ -175,8 +187,9 @@
         $('share-' + name + '-value').textContent = text; const trigger = $('share-' + name + '-trigger'); trigger.disabled = name === 'direction' && prefs.mode === 'webtoon'; trigger.setAttribute('aria-label', labels[name] + '：' + text);
       }
       $('share-cover-alone').checked = prefs.coverAlone; $('share-spread-offset').checked = prefs.offset;
-      $('share-theme').setAttribute('aria-label', prefs.theme === 'light' ? '切换为深色阅读背景' : '切换为浅色阅读背景');
-      $('share-mode-hint').textContent = effective === 'webtoon' ? '从上到下滚动 · ? 帮助' : vertical() ? '上下翻页 · ↑ ↓ / 滚轮翻页 · ? 帮助' : prefs.mode === 'double' && effective === 'single' ? '窄屏自动单页 · 横屏可使用双页' : '↑ ↓ / ← → 翻页 · ? 帮助';
+      const themeButton = $('share-theme');
+      themeButton.title = prefs.theme === 'light' ? '切换为深色阅读背景' : '切换为浅色阅读背景';
+      themeButton.setAttribute('aria-label', themeButton.title);
       $('share-help-arrows').textContent = vertical() ? '上下翻页时使用 ↑ / ↓' : '上一页 / 下一页，跟随阅读方向';
       $('share-help-description').textContent = effective === 'webtoon' ? '上下连续滚动阅读，点击画面中央显示阅读菜单。' : vertical() ? '点击画面上方返回上一页，下方翻到下一页；中央显示菜单。长图先在当前页内滚动，到达边缘后再次操作才翻页。' : '点击画面中央显示阅读菜单。点击两侧、在触屏上左右滑动，或按住鼠标左键左右拖动均可翻页。双页时从右到左会交换图片左右位置。';
     }
@@ -342,7 +355,7 @@
     }
     function openChoice(name, edge = '') {
       if (!active || name === 'direction' && prefs.mode === 'webtoon') return;
-      if (choice === name && !edge) { closeChoice(true); return; } closeChoice(); choice = name; setChrome(true);
+      if (choice === name && !edge) { closeChoice(true); return; } closeChoice(); setSpreadOptions(false); choice = name; setChrome(true);
       const trigger = $('share-' + name + '-trigger'); trigger.setAttribute('aria-expanded', 'true'); popup.setAttribute('aria-labelledby', trigger.id || 'share-' + name + '-trigger');
       const options = choices[name].filter(option => !(name === 'direction' && option[0] === 'ttb' && prefs.mode === 'double'));
       popupOptions = options.map(([value, text]) => {
@@ -352,7 +365,11 @@
       popup.replaceChildren(element('span', 'reader-choice-heading', labels[name]), ...popupOptions); popup.hidden = false; positionChoice();
       (edge === 'End' ? popupOptions.at(-1) : popupOptions.find(button => button.getAttribute('aria-selected') === 'true') || popupOptions[0])?.focus();
     }
-    function toggleHelp() { closeChoice(); help.hidden = !help.hidden; $('share-help').setAttribute('aria-expanded', String(!help.hidden)); setChrome(true); if (!help.hidden) $('share-help-close').focus(); }
+    function setHelp(open) {
+      help.hidden = !open;
+      $('share-help').setAttribute('aria-expanded', String(open));
+    }
+    function toggleHelp() { closeChoice(); setSpreadOptions(false); setHelp(help.hidden); setChrome(true); if (!help.hidden) $('share-help-close').focus(); }
     function scrollBy(amount) { if (viewport.scrollBy) viewport.scrollBy({ top: amount, behavior: 'auto' }); else viewport.scrollTop = Math.max(0, (viewport.scrollTop || 0) + amount); }
     function verticalMove(delta, event) { if (Model.canScrollPage(delta, viewport)) { scrollBy(delta * Math.max(80, (viewport.clientHeight || 800) * .8)); wheel.reset(); } else if (!event?.repeat) move(delta); }
     listening(form, 'submit', async event => {
@@ -375,12 +392,19 @@
       else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation?.(); closeChoice(true); }
       else if (event.key === 'Tab') closeChoice();
     });
-    listening(reader, 'pointerdown', event => { if (choice && !event.target?.closest?.('.reader-choice,.reader-choice-popover')) closeChoice(); scheduleChrome(); }, true);
+    listening(reader, 'pointerdown', event => {
+      if (choice && !event.target?.closest?.('.reader-choice,.reader-choice-popover')) closeChoice();
+      if (!menu.hidden && !event.target?.closest?.('#share-menu, #share-menu-toggle')) setSpreadOptions(false);
+      scheduleChrome();
+    }, true);
     listening(reader, 'focusout', scheduleChrome); listening(reader, 'keydown', event => { if (event.key === 'Tab' && active) setChrome(true); });
-    listening($('share-theme'), 'click', () => change('theme', prefs.theme === 'dark' ? 'light' : 'dark')); listening($('share-menu-theme'), 'click', () => change('theme', prefs.theme === 'dark' ? 'light' : 'dark'));
-    listening($('share-fullscreen'), 'click', fullscreen.toggle); listening($('share-help'), 'click', toggleHelp); listening($('share-help-close'), 'click', () => { help.hidden = true; setChrome(true); });
-    listening($('share-menu-toggle'), 'click', () => { menu.hidden = !menu.hidden; $('share-menu-toggle').setAttribute('aria-expanded', String(!menu.hidden)); setChrome(true); });
-    listening($('share-menu-mode'), 'click', () => change('mode', prefs.mode === 'double' ? 'single' : 'double'));
+    listening($('share-theme'), 'click', () => change('theme', prefs.theme === 'dark' ? 'light' : 'dark'));
+    listening($('share-fullscreen'), 'click', fullscreen.toggle); listening($('share-help'), 'click', toggleHelp); listening($('share-help-close'), 'click', () => { setHelp(false); setChrome(true); });
+    listening(spreadToggle, 'click', () => {
+      const open = menu.hidden;
+      if (open) { closeChoice(); setHelp(false); }
+      setSpreadOptions(open);
+    });
     listening($('share-cover-alone'), 'change', event => change('coverAlone', Boolean(event.target?.checked ?? $('share-cover-alone').checked))); listening($('share-spread-offset'), 'change', event => change('offset', Boolean(event.target?.checked ?? $('share-spread-offset').checked)));
     listening($('share-tap-previous'), 'click', event => { event.stopPropagation?.(); if (Date.now() >= suppressClickUntil) move(direction() === 'rtl' ? 1 : -1); });
     listening($('share-tap-next'), 'click', event => { event.stopPropagation?.(); if (Date.now() >= suppressClickUntil) move(direction() === 'rtl' ? -1 : 1); });
@@ -399,7 +423,8 @@
       if (!scrolling) event.preventDefault(); if (turn) move(turn);
     }, { passive: false });
     listening(viewport, 'touchstart', event => {
-      if (!active || event.touches.length !== 1) { touch = null; suppressClickUntil = Date.now() + 500; return; }
+      if (event.touches.length > 1) { touch = null; mousePager?.reset(); suppressClickUntil = Date.now() + 500; return; }
+      if (!active || mode() !== 'webtoon' && !vertical()) { touch = null; return; }
       touch = { x: event.touches[0].clientX, y: event.touches[0].clientY, top: viewport.scrollTop || 0, page, version: sequence, up: Model.canScrollPage(-1, viewport), down: Model.canScrollPage(1, viewport) };
     }, { passive: true });
     listening(viewport, 'touchmove', event => {
@@ -413,8 +438,8 @@
       if (origin.page !== page || origin.version !== sequence || mode() === 'webtoon') return;
       const delta = Model.swipePageDelta({ dx, dy, vertical: vertical(), direction: direction(), blocked: !help.hidden || Boolean(choice) || (win.visualViewport?.scale || 1) > 1.01 || Math.abs((viewport.scrollTop || 0) - origin.top) > 2 || vertical() && (dy < 0 ? origin.down : origin.up) });
       if (delta) move(delta);
-    }, { passive: true }); listening(viewport, 'touchcancel', () => { touch = null; }, { passive: true });
-    const mousePager = Model.bindMousePager(viewport, host, () => {
+    }, { passive: true }); listening(viewport, 'touchcancel', () => { touch = null; mousePager?.reset(); }, { passive: true });
+    mousePager = Model.bindMousePager(viewport, host, () => {
       if (!active || stopped || prefs.mode === 'webtoon' || vertical() || !help.hidden ||
           !menu.hidden || choice || (win.visualViewport?.scale || 1) > 1.01) return null;
       return { revision: sequence, direction: direction(), blocked: !message.hidden || dragAnimation?.playState === 'running' };
@@ -422,7 +447,7 @@
     listening(viewport, 'pointerdown', event => { if (event.target === viewport && event.pointerType !== 'touch') scrollRestoring = null; }, { passive: true });
     listening(doc, 'keydown', event => {
       if (!active || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key === 'Escape') { event.preventDefault(); if (choice) closeChoice(true); else if (!help.hidden) help.hidden = true; else if (!menu.hidden) menu.hidden = true; else if (fullscreen.active()) fullscreen.toggle(); else exit(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); if (choice) closeChoice(true); else if (!help.hidden) setHelp(false); else if (!menu.hidden) setSpreadOptions(false, true); else if (fullscreen.active()) fullscreen.toggle(); else exit(); return; }
       if (/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test((event.target || doc.activeElement)?.tagName || '') || choice) return;
       if (!help.hidden && !['?', '/'].includes(event.key)) return;
       let delta = 0;

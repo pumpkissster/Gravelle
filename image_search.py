@@ -518,7 +518,14 @@ class ImageSearchManager:
             connection.execute("UPDATE is_pages SET status='pending' WHERE status='running'")
             connection.execute("UPDATE is_pages SET local_state='pending' WHERE local_state='running' OR local_version<>?", (LOCAL_VERSION,))
             connection.execute("UPDATE is_pages SET status='pending' WHERE algorithm<>?", (ALGORITHM_VERSION,))
-            connection.execute("UPDATE is_settings SET reconcile_pending=CASE WHEN library_ids='[]' THEN 0 ELSE 1 END")
+            # Older versions cleared the pending flag before finishing the pass.
+            # Validate a legacy index once before trusting its persisted state.
+            stamp = f"{ALGORITHM_VERSION}:{LOCAL_VERSION}"
+            previous = connection.execute("SELECT value FROM metadata WHERE key='image_index_reconcile_version'").fetchone()
+            if previous is None or previous["value"] != stamp:
+                self.queue_catalogue_check(connection)
+                connection.execute("""INSERT INTO metadata(key,value) VALUES('image_index_reconcile_version',?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (stamp,))
         # Recover only our flat, private temporary jobs, and never follow links.
         if self.root.exists():
             try:
@@ -727,14 +734,21 @@ class ImageSearchManager:
                 break
             self.wake.wait(delay)
 
-    def reconcile(self):
-        """Catalogue mutation hook: queue work without inspecting sources here."""
-        with closing(self.library.connect()) as connection, connection:
-            connection.execute("""UPDATE is_settings SET reconcile_pending=CASE WHEN library_ids='[]' THEN 0 ELSE 1 END,
-                revision=revision+1""")
+    @staticmethod
+    def queue_catalogue_check(connection):
+        """Record the request in the same transaction as the catalogue change."""
+        connection.execute("""UPDATE is_settings SET reconcile_pending=CASE WHEN library_ids='[]' THEN 0 ELSE 1 END,
+            revision=revision+1""")
+
+    def wake_catalogue_check(self):
         self.wake.set()
         if self.auto_start:
             self.start()
+
+    def reconcile(self):
+        with closing(self.library.connect()) as connection, connection:
+            self.queue_catalogue_check(connection)
+        self.wake_catalogue_check()
 
     def configure(self, body):
         with self.lock, closing(self.library.connect()) as connection, connection:
@@ -918,24 +932,28 @@ class ImageSearchManager:
             settings = self._settings(connection)
             # Administrator maintenance counts include optimization-pending
             # works; ordinary availability is derived only from visible works.
-            if actor["role"] == "admin":
-                rows = connection.execute(f"""SELECT p.status,p.local_state,COUNT(*) AS n FROM is_pages p JOIN books b ON b.id=p.book_id
-                    WHERE b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} GROUP BY p.status,p.local_state""")
+            admin = actor["role"] == "admin"
+            scoped_books = f"SELECT b.id FROM books b WHERE b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE}"
+            if admin:
+                # Group the small status index in key order, without reading the
+                # feature/preview rows. Build the eligible book set just once.
+                rows = connection.execute(f"""SELECT status,local_state,COUNT(*) AS n
+                    FROM is_pages INDEXED BY is_pages_work_state WHERE book_id IN ({scoped_books})
+                    GROUP BY status,local_state""")
                 summary = self._counts(rows)
             access, arguments = self.library._access_sql(connection, visible=True)
-            available = settings["enabled"] and connection.execute(f"""SELECT 1 FROM is_pages p JOIN books b ON b.id=p.book_id
-                WHERE p.status='ready' AND b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} AND {access} LIMIT 1""", arguments).fetchone()
-            admin = actor["role"] == "admin"
+            visible_books = f"{scoped_books} AND {access}"
+            available = settings["enabled"] and connection.execute(f"""{visible_books}
+                AND EXISTS(SELECT 1 FROM is_pages p WHERE p.book_id=b.id AND p.status='ready') LIMIT 1""", arguments).fetchone()
             working, activity, index = self._index_activity(settings, summary["pending"] if admin else False, details=admin)
             indexing = bool(settings["enabled"] and not settings["paused"] and settings["reconcile_pending"]
                             and settings["library_ids"] != "[]")
-            if settings["enabled"] and not settings["paused"] and not indexing:
+            if not admin and settings["enabled"] and not settings["paused"] and not indexing:
                 # Ordinary callers only need a yes/no answer, never catalogue
                 # counts. Stop on the first authorized pending/running page.
-                indexing = bool(connection.execute(f"""SELECT 1 FROM is_pages p JOIN books b ON b.id=p.book_id
-                    WHERE b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} AND {access}
-                    AND (p.status IN ('pending','running')
-                         OR (p.status='ready' AND p.local_state IN ('pending','running'))) LIMIT 1""", arguments).fetchone())
+                indexing = bool(connection.execute(f"""SELECT 1 FROM is_pages p INDEXED BY is_pages_work_state
+                    WHERE (p.status IN ('pending','running') OR (p.status='ready' AND p.local_state IN ('pending','running')))
+                    AND p.book_id IN ({visible_books}) LIMIT 1""", arguments).fetchone())
             result = {"enabled": bool(settings["enabled"]), "available": bool(settings["enabled"] and available),
                       "indexing": indexing, "working": working}
             if actor["role"] == "admin":
@@ -1001,7 +1019,7 @@ class ImageSearchManager:
                     if error:
                         failures.append((book, index, error))
             if changed:
-                connection.execute("UPDATE is_settings SET reconcile_pending=1 WHERE generation=?", (generation,))
+                self.queue_catalogue_check(connection)
         for book, index, error in failures:
             self._record_index_page(generation, self._activity_target(book, index), error)
         return True
@@ -1032,9 +1050,9 @@ class ImageSearchManager:
                 connection.execute("BEGIN IMMEDIATE")
                 if not self._current(generation, connection):
                     return
-                # Clear first so a concurrent scan can request another pass
-                # without its request being lost when this one completes.
-                connection.execute("UPDATE is_settings SET reconcile_pending=0 WHERE generation=?", (generation,))
+                # Keep the request durable until all batches finish. A newer
+                # catalogue change advances the revision and needs its own pass.
+                revision = self._settings(connection)["revision"]
                 books = [dict(row) for row in connection.execute(f"""SELECT b.id,b.title,b.source_root,b.path,b.format,b.pages,b.signature,
                 COALESCE(NULLIF(m.title,''),b.title) AS display_title FROM books b
                 LEFT JOIN book_metadata m ON m.book_id=b.id WHERE b.active=1 AND b.removed=0
@@ -1079,7 +1097,9 @@ class ImageSearchManager:
                 connection.execute("BEGIN IMMEDIATE")
                 if not self._current(generation, connection):
                     return
-                connection.execute("UPDATE is_settings SET revision=revision+1,error=''")
+                connection.execute("""UPDATE is_settings SET
+                    reconcile_pending=CASE WHEN revision=? THEN 0 ELSE reconcile_pending END,
+                    revision=revision+1,error=''""", (revision,))
             return done
 
     def run_once(self):

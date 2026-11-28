@@ -4,11 +4,13 @@ from email.message import Message
 import http.client
 from io import BytesIO
 import json
+from queue import Empty, Queue
 import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from image_search import ALGORITHM_VERSION, LOCAL_VERSION
+from incremental_scan import ScanTarget
 from server import COOKIE_NAME, Library, ReaderError, ReaderHandler, ReaderServer
 from test_image_search import ImageSearchFixture
 
@@ -348,6 +350,74 @@ class CatalogPerformanceTests(ImageSearchFixture):
             self.sql('UPDATE users SET enabled=0 WHERE id=?', (child,))
             self.assertEqual(request('child')[0], 401)
         finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+
+    def test_scan_events_notify_after_commit_and_respect_account_visibility(self):
+        private, _ = self.private_library()
+        child = self.child([self.library_id])
+        self.sql('UPDATE media_libraries SET incremental_scan=1 WHERE id=?', (self.library_id,))
+        admin_token, child_token = self.app.make_session(1), self.app.make_session(child)
+        server = ReaderServer(('127.0.0.1', 0), self.app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def request(token=None, method='GET'):
+            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+            self.addCleanup(connection.close)
+            headers = {'Cookie': f'{COOKIE_NAME}={token}'} if token else {}
+            connection.request(method, '/api/scan/events', headers=headers)
+            response = connection.getresponse()
+            self.addCleanup(response.close)
+            return response
+
+        def read_event(response):
+            while line := response.readline():
+                if line.startswith(b'event: '):
+                    return line.strip(), response.readline().strip()
+            return None
+
+        child_events = Queue()
+        try:
+            anonymous = request()
+            self.assertEqual(anonymous.status, 401)
+            anonymous.read()
+            head = request(admin_token, 'HEAD')
+            self.assertEqual(head.status, 405)
+            head.read()
+            admin, restricted = request(admin_token), request(child_token)
+            for stream in (admin, restricted):
+                self.assertEqual(stream.status, 200)
+                self.assertEqual(stream.getheader('Content-Type'), 'text/event-stream; charset=utf-8')
+                self.assertEqual(stream.readline(), b'retry: 5000\n')
+                self.assertEqual(stream.readline(), b': connected\n')
+            observer = threading.Thread(target=lambda: child_events.put(read_event(restricted)), daemon=True)
+            observer.start()
+
+            self.assertTrue(self.app.start_scan(private))
+            event = (b'event: scan-complete', b'data: {}')
+            self.assertEqual(read_event(admin), event)
+            with self.assertRaises(Empty):
+                child_events.get(timeout=.2)
+
+            imported = self.album.parent / 'New magazine'
+            imported.mkdir()
+            (imported / '001.png').write_bytes(self.source)
+            config = self.app._library_config(self.library_id)
+            target = ScanTarget(str(self.album.parent), imported.name, 'tree')
+            self.app._queue_incremental_scan(self.library_id, config['revision'], {target})
+            self.assertEqual(child_events.get(timeout=5), event)
+            with self.app.acting_as(child):
+                self.assertIn(imported.name, [book['title'] for book in self.app.listing()['books']])
+
+            self.app.revoke_session(child_token)
+            self.assertTrue(self.app.start_scan(self.library_id))
+            self.assertIsNone(read_event(restricted))
+        finally:
+            self.app.stop_event.set()
+            with self.app.scan_event_condition:
+                self.app.scan_event_condition.notify_all()
             server.shutdown()
             server.server_close()
             thread.join(5)

@@ -22,7 +22,6 @@ import {
   MENU_ITEMS_CONTAINER,
   MENU_POPOVER_COMPACT,
   MENU_POPOVER_SURFACE,
-  MENU_POPOVER_WIDTH,
 } from "@/components/base/dropdown/menu-styles";
 import { Label } from "@/components/base/input/label";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
@@ -46,8 +45,8 @@ import { useDismissOnOutsidePress, useTriggerToggle } from "@/utils/use-dismiss-
  *   compact      (default) BoardUI's compact dropdown, as the canvas editor's
  *                menus wear it: a 14px panel at 4px padding over px-2 py-1.5
  *                rows 4px apart, as wide as the trigger (or its longest row)
- *   comfortable  the roomy menu: a 266px radius/2xl panel at 8px padding
- *                over p-2 rows
+ *   comfortable  the roomy menu with 8px padding over p-2 rows, sized to the
+ *                trigger or its longest row
  *
  * A long list scrolls inside the panel under the progressive top blur
  * (ScrollFade), and rows scrolled in from above land below it.
@@ -78,6 +77,8 @@ export interface SelectProps<T extends object>
   triggerClassName?: string;
   /** Classes for the open popover (e.g. constrain its width). */
   popoverClassName?: string;
+  popoverContainer?: Element;
+  triggerTitle?: string;
   /** `md` (default) or `sm` for compact/dense contexts (e.g. compact tables). */
   size?: SelectSize;
   /** The open menu's density: `compact` (default) or the roomier `comfortable`. */
@@ -95,6 +96,10 @@ export function Select<T extends object>({
   className,
   triggerClassName,
   popoverClassName,
+  popoverContainer,
+  triggerTitle,
+  isOpen: controlledOpen,
+  onOpenChange,
   size = "md",
   variant = "compact",
   children,
@@ -113,7 +118,12 @@ export function Select<T extends object>({
   // date-picker family (see utils/use-dismiss-on-outside-press.ts).
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLElement>(null);
-  const [isOpen, setIsOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const isOpen = controlledOpen ?? localOpen;
+  function setIsOpen(open: boolean) {
+    if (controlledOpen === undefined) setLocalOpen(open);
+    onOpenChange?.(open);
+  }
   useDismissOnOutsidePress(isOpen, () => setIsOpen(false), [triggerRef, popoverRef]);
   // Pressing the trigger while open closes the popover instead of reopening
   const allowOpenChange = useTriggerToggle(isOpen, triggerRef);
@@ -132,6 +142,7 @@ export function Select<T extends object>({
           {label ? <Label isRequired={isRequired}>{label}</Label> : null}
           <AriaButton
             ref={triggerRef}
+            render={triggerTitle ? props => <button {...props} title={triggerTitle} /> : undefined}
             className={cx(
               "flex w-full cursor-pointer items-center justify-between rounded-2lg",
               "border border-border-button-default bg-background-primary-default shadow-xs",
@@ -164,6 +175,7 @@ export function Select<T extends object>({
           </AriaButton>
           <AriaPopover
             ref={popoverRef}
+            UNSTABLE_portalContainer={popoverContainer}
             isNonModal
             offset={4}
             className={cx(
@@ -174,7 +186,7 @@ export function Select<T extends object>({
                   [MENU_POPOVER_COMPACT, "w-max min-w-(--trigger-width)"]
                 : // Listbox rows already space themselves 4px apart, so the
                   // surface sits a touch tighter than the action-menu Dropdown.
-                  [MENU_POPOVER_WIDTH, "p-2"],
+                  ["w-max min-w-(--trigger-width)", "p-2"],
               popoverClassName,
             )}
           >

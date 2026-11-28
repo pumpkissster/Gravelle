@@ -6,9 +6,9 @@
 
 ## 从 Docker Hub 安装
 
-镜像仓库为 [pumpkissster/gravelle](https://hub.docker.com/r/pumpkissster/gravelle)，当前版本为 `0.9.8`，也提供 `latest` 标签。Docker 会按宿主机选择 amd64 或 arm64 镜像。
+镜像仓库为 [pumpkissster/gravelle](https://hub.docker.com/r/pumpkissster/gravelle)，当前版本为 `0.9.9`，也提供 `latest` 标签。Docker 会按宿主机选择 amd64 或 arm64 镜像。
 
-可在 [0.9.8 发行页](https://github.com/pumpkissster/Gravelle/releases/tag/v0.9.8) 查看更新内容并下载 `Gravelle-Docker-0.9.8.zip` 配置包。
+可在 [0.9.9 发行页](https://github.com/pumpkissster/Gravelle/releases/tag/v0.9.9) 查看更新内容并下载 `Gravelle-Docker-0.9.9.zip` 配置包。
 
 自动扫描间隔可在网页「设置 → 性能设置」调整，设为 0 可关闭定时扫描。
 
@@ -17,7 +17,7 @@
 
 | 配置 | 内容 |
 | --- | --- |
-| `GRAVELLE_IMAGE` | `pumpkissster/gravelle:0.9.8` |
+| `GRAVELLE_IMAGE` | `pumpkissster/gravelle:0.9.9` |
 | `COMICS_PATH` | 宿主机写真根目录，例如 `/path/to/photos` |
 | `DATA_PATH` | 宿主机资料目录，例如 `/path/to/data`；已有安装保留原值 |
 | `PUID` / `PGID` | 对作品目录有读取权限、对资料目录有读写权限的用户 UID / GID |
@@ -72,7 +72,7 @@ docker compose -f compose.build.yaml -f compose.optimization.yaml up -d --build
 docker compose -f compose.build.yaml -f compose.optimization.yaml ps
 ```
 
-使用 Docker Hub 镜像时，将 `.env` 的 `GRAVELLE_IMAGE` 设为 `pumpkissster/gravelle:0.9.8`，再使用：
+使用 Docker Hub 镜像时，将 `.env` 的 `GRAVELLE_IMAGE` 设为 `pumpkissster/gravelle:0.9.9`，再使用：
 
 ```sh
 docker compose -f compose.yaml -f compose.optimization.yaml config

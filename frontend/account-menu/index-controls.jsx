@@ -11,7 +11,8 @@ export function mountLibraryScanOption(host) {
   let enabled = false;
   function update(value) {
     enabled = value === true;
-    root.render(<Checkbox aria-describedby="library-incremental-hint" isSelected={enabled} onChange={update}>
+    root.render(<Checkbox size="sm" className="model-checkbox library-scan-option"
+      aria-describedby="library-incremental-hint" isSelected={enabled} onChange={update}>
       启用增量扫描
     </Checkbox>);
   }

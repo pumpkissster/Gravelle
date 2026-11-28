@@ -74,6 +74,27 @@ class ImageSearchIdleTests(ImageSearchFixture):
         self.assertEqual(columns, ['status', 'local_state', 'book_id', 'page_index'])
         self.assertEqual([tuple(row) for row in rows], [('ready', 'pending', 2)])
 
+    def test_admin_status_counts_from_covering_index_without_a_second_pending_probe(self):
+        self.seed_completed(128)
+        queries = []
+        original = self.app.connect
+
+        def connect():
+            db = original()
+            db.set_trace_callback(queries.append)
+            return db
+
+        with patch.object(self.app, 'connect', side_effect=connect):
+            snapshot = self.manager.snapshot()
+        self.assertEqual(snapshot['summary'], dict(total=128, indexed=128, pending=0, failed=0))
+        self.assertFalse(snapshot['indexing'])
+        page_reads = [sql for sql in queries if 'FROM is_pages' in sql]
+        self.assertEqual(len(page_reads), 2, 'Only inventory counts and account-visible availability are needed')
+        summary_sql = next(sql for sql in page_reads if 'GROUP BY' in sql)
+        with closing(original()) as db:
+            plan = [row['detail'] for row in db.execute('EXPLAIN QUERY PLAN ' + summary_sql)]
+        self.assertTrue(any('COVERING INDEX is_pages_work_state' in step for step in plan), plan)
+
     def test_completed_index_uses_long_idle_wait_instead_of_two_second_polling(self):
         self.seed_completed(2)
         waits = []

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from test_image_search import ImageSearchFixture, picture
-from image_search import CATALOGUE_BATCH_SIZE
+from image_search import CATALOGUE_BATCH_SIZE, LOCAL_VERSION
 
 
 class ImageSearchCatalogueTests(ImageSearchFixture):
@@ -28,6 +28,42 @@ class ImageSearchCatalogueTests(ImageSearchFixture):
         # catalogue's contract here is its bounded and cancellable database IO.
         with patch.object(self.manager, "_set_activity", create=True):
             self.manager._sync_catalogue(generation)
+
+    def restart(self):
+        self.app.close()
+        self.app = type(self.app)(self.media, self.data, "", 0)
+        self.manager = self.app.image_search
+        self.manager.auto_start = False
+        self.app.transcoding.auto_start = False
+
+    def test_completed_catalogue_stays_idle_after_restart_and_unchanged_scan(self):
+        self.synchronize(self.prepare())
+        with closing(self.app.connect()) as connection, connection:
+            connection.execute("UPDATE is_pages SET status='ready',local_state='ready',local_version=?", (LOCAL_VERSION,))
+        self.restart()
+        self.app._scan_library(self.app._library_config(self.library_id))
+        with patch.object(self.app.transcoding, "_open_source") as open_source:
+            self.assertFalse(self.manager.run_once())
+        open_source.assert_not_called()
+
+    def test_restart_recovers_catalogue_check_interrupted_before_batch_commit(self):
+        generation = self.prepare()
+        with patch.object(self.manager, "_apply_catalogue_batch", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.synchronize(generation)
+        self.restart()
+        self.assertTrue(self.manager.run_once())
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_scan_commits_pending_check_even_if_process_exits_before_notify(self):
+        self.synchronize(self.prepare())
+        (self.album / "3.png").write_bytes(self.source)
+        with patch.object(self.manager, "wake_catalogue_check") as wake:
+            self.app._scan_library(self.app._library_config(self.library_id))
+        wake.assert_called_once()
+        self.restart()
+        self.assertTrue(self.manager.run_once())
+        self.assertEqual(len(self.rows()), 3)
 
     def test_large_catalogue_reuses_connection_and_bounds_write_batches(self):
         count = CATALOGUE_BATCH_SIZE * 2 + 7

@@ -61,7 +61,7 @@
   function bookDisplaySignature(book) {
     return JSON.stringify([book.id, book.title, book.library_id, book.library_name, book.status, book.matched_count, book.success_count, book.failed_count, book.pending_count, book.running_count, book.output_count, book.actual_bytes, book.output_path, book.error, book.needs_retranscode, book.published, book.reasons, book.page_count]);
   }
-  function create({ host, api, post, toast, mountFilter, onCatalogChange = () => {}, onTabChange = () => {}, onFiltersChange = () => {}, onRender = () => {} }) {
+  function create({ host, api, post, toast, mountFilter, mountSelect, boardControls, onCatalogChange = () => {}, onTabChange = () => {}, onFiltersChange = () => {}, onRender = () => {} }) {
     const document = host.ownerDocument;
     const state = { active: false, tab: 'tasks', snapshot: null, loading: false, manualLoading: false, busy: false, selected: new Set(), filter: '', library: '', query: '', dirty: false, draft: null, generation: 0, timer: null, request: null, error: '', signature: '', published: '', rows: new Map(), librarySignature: '' };
     const controls = {};
@@ -85,6 +85,7 @@
     });
     tabs.append(...Object.values(tabButtons));
     tabs.addEventListener('keydown', event => {
+      if (event.target.closest('.board-tabs-host')) return;
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tabNames = Object.keys(tabButtons).filter(tab => !tabButtons[tab].hidden);
@@ -121,7 +122,10 @@
       onFiltersChange(getFilters());
     });
     controls.refresh = button('刷新', 'button button-secondary', () => load(true));
-    filterBar.append(label('搜索作品', controls.query), statusHost, libraryHost, controls.refresh);
+    const queryHost = boardControls ? el('div', 'transcode-filter') : label('搜索作品', controls.query);
+    if (boardControls) queryHost.append(controls.query);
+    filterBar.append(queryHost, statusHost, libraryHost, controls.refresh);
+    boardControls?.mountSearch(controls.query);
     controls.query.addEventListener('input', () => { state.query = controls.query.value.slice(0, 200); renderBooks(); onFiltersChange(getFilters()); });
     const toolbar = el('div', 'transcode-selection-tools');
     const selectLabel = el('label', 'transcode-select-all'); controls.all = el('input'); controls.all.type = 'checkbox'; controls.all.setAttribute('aria-label', '选择当前筛选的全部作品'); selectLabel.append(controls.all, el('span', '', '全选')); controls.count = el('span', 'transcode-selected-count', '未选择作品');
@@ -148,6 +152,7 @@
     }
     group('触发条件', ['file_size_mb', 'max_source_pixels', 'max_source_side'], '任一条件命中即可；输入 0 关闭该条件。');
     group('优化图片', ['output_format', 'quality', 'max_output_side'], '仅处理命中规则的图片，原始文件保持不变。');
+    mountSelect?.(controls.output_format);
     group('后台与存储', ['memory_limit_mb', 'timeout_seconds', 'storage_limit_mb', 'min_free_space_mb'], '每次处理 1 张图片。容量上限为 0 时不限；达到上限或空间不足时暂停任务。');
     const saveBar = el('div', 'transcode-rule-footer'); controls.draftStatus = el('span', 'transcode-hint'); controls.reset = button('放弃修改', 'button button-secondary', () => { state.dirty = false; state.draft = null; fillRules(state.snapshot?.rules || defaultRules); }); controls.preview = el('button', 'button button-primary', '预览并保存规则'); controls.preview.type = 'submit'; saveBar.append(controls.draftStatus, controls.reset, controls.preview); form.append(saveBar); rules.append(form);
     form.addEventListener('input', () => { state.dirty = true; state.draft = null; updateBusy(); });
@@ -174,11 +179,17 @@
     }
     function openPreview(book) { previewBook = book; imageTitle.textContent = book.title || '作品预览'; showPreviewPage(0); previewDialog.showModal(); }
     const detailDialog = el('dialog', 'settings-dialog library-dialog transcode-details-dialog'); detailDialog.setAttribute('aria-labelledby', 'transcode-details-title');
-    const detailHeader = el('header', 'dialog-header'); const detailTitle = el('h2', '', '优化详情'); detailTitle.id = 'transcode-details-title'; const detailClose = button('×', 'icon-button', () => detailDialog.close()); detailClose.setAttribute('aria-label', '关闭优化详情'); detailHeader.append(detailTitle, detailClose);
+    const detailHeader = el('header', 'dialog-header');
+    const detailTitle = el('h2', '', '优化详情'); detailTitle.id = 'transcode-details-title';
+    const detailCaption = el('p', 'transcode-detail-caption'); detailCaption.id = 'transcode-detail-book';
+    detailDialog.setAttribute('aria-describedby', detailCaption.id);
+    const headingGroup = el('div'); headingGroup.append(detailTitle, detailCaption);
+    const detailClose = button('×', 'icon-button', () => detailDialog.close());
+    detailClose.setAttribute('aria-label', '关闭优化详情'); detailHeader.append(headingGroup, detailClose);
     const detailBody = el('div', 'dialog-body'); const detailTabs = el('div', 'transcode-tabs'); detailTabs.setAttribute('role', 'tablist'); detailTabs.setAttribute('aria-label', '优化详情');
     const basicTab = button('基本信息', '', () => setDetailTab('basic')); const pagesTab = button('图片明细', '', () => setDetailTab('pages')); [basicTab, pagesTab].forEach((item, index) => { item.setAttribute('role', 'tab'); item.id = 'transcode-details-tab-' + (index ? 'pages' : 'basic'); item.setAttribute('aria-controls', 'transcode-details-content'); }); detailTabs.append(basicTab, pagesTab);
     const detailError = el('p', 'form-error'); detailError.setAttribute('role', 'alert'); detailError.hidden = true; const detailContent = el('div', 'transcode-detail-content'); detailContent.id = 'transcode-details-content'; detailContent.setAttribute('role', 'tabpanel'); detailBody.append(detailTabs, detailError, detailContent);
-    detailTabs.addEventListener('keydown', event => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); setDetailTab(event.key === 'Home' || event.key === 'ArrowLeft' && detailTab === 'pages' || event.key === 'ArrowRight' && detailTab === 'pages' ? 'basic' : 'pages'); (detailTab === 'pages' ? pagesTab : basicTab).focus(); });
+    detailTabs.addEventListener('keydown', event => { if (event.target.closest('.board-tabs-host') || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); setDetailTab(event.key === 'Home' || event.key === 'ArrowLeft' && detailTab === 'pages' || event.key === 'ArrowRight' && detailTab === 'pages' ? 'basic' : 'pages'); (detailTab === 'pages' ? pagesTab : basicTab).focus(); });
     const detailFooter = el('footer', 'dialog-footer transcode-detail-footer'); const previousDetails = button('上一页', 'button button-secondary', () => loadDetails((detailData?.pagination?.page || 1) - 1)); const detailsPage = el('span', 'transcode-hint'); detailsPage.setAttribute('aria-live', 'polite'); const nextDetails = button('下一页', 'button button-secondary', () => loadDetails((detailData?.pagination?.page || 1) + 1)); const closeDetails = button('关闭', 'button button-secondary', () => detailDialog.close()); detailFooter.append(previousDetails, detailsPage, nextDetails, closeDetails); detailDialog.append(detailHeader, detailBody, detailFooter); document.body.append(detailDialog);
     let detailBook = null; let detailData = null; let detailTab = 'basic'; let detailRequest = 0; let detailLoading = false;
     detailDialog.addEventListener('close', () => { detailRequest += 1; detailBook = detailData = null; detailLoading = false; detailContent.replaceChildren(); });
@@ -187,7 +198,7 @@
       try {
         const clipboard = document.defaultView?.navigator?.clipboard;
         if (clipboard?.writeText) { try { await clipboard.writeText(value); toast('路径已复制'); return; } catch (_) {} }
-        const previousFocus = document.activeElement; const input = el('textarea', 'sr-only'); input.value = value; document.body.append(input); input.select(); let copied = false;
+        const previousFocus = document.activeElement; const input = el('textarea', 'sr-only'); input.value = value; detailDialog.append(input); input.select(); let copied = false;
         try { copied = document.execCommand?.('copy') === true; } finally { input.remove(); previousFocus?.focus?.({ preventScroll: true }); }
         toast(copied ? '路径已复制' : '请选中路径后复制');
       } catch (_) { toast('请选中路径后复制'); }
@@ -206,23 +217,47 @@
       if (!detailData) { detailContent.replaceChildren(el('p', 'transcode-hint', detailLoading ? '正在读取优化详情…' : '暂时无法读取详情。')); return; }
       const book = detailData.book || {};
       if (detailTab === 'basic') {
-        const facts = el('dl', 'transcode-detail-facts'); facts.append(detailFact('作品', book.title || '未命名作品'), detailFact('写真库', book.library_name || '写真库'), detailFact('状态', statusLabels[book.status] || '未记录'), detailFact('命中图片', `${book.matched_count || 0} 张`), detailFact('未处理', `${book.pending_count || 0} 张`), detailFact('处理中', `${book.running_count || 0} 张`), detailFact('成功 / 失败', `${book.success_count || 0} / ${book.failed_count || 0} 张`), detailFact('在用优化图', `${book.output_count || 0} 张 · ${bytes(book.actual_bytes)}`), detailFact('最近整批完成', formatTime(book.completed_at)), detailFact('当前规则版本', `#${detailData.current_rule_revision}`), detailFact('本次目标规则', `#${detailData.target_rule_revision}`), detailFact('目标输出参数', formatParameters(detailData.target_parameters)));
+        const overview = el('section');
+        const heading = el('div', 'transcode-book-heading');
+        const badge = el('span', 'transcode-status', statusLabels[book.status] || (book.status === 'ignored' ? '已忽略' : '未记录'));
+        if (Object.hasOwn(statusLabels, book.status)) badge.classList.add('transcode-status-' + book.status);
+        heading.append(el('h3', '', `命中 ${book.matched_count || 0} 张图片`), badge);
+        const counts = el('dl', 'transcode-detail-counts');
+        counts.append(detailFact('未处理', book.pending_count || 0), detailFact('处理中', book.running_count || 0),
+          detailFact('成功', book.success_count || 0), detailFact('失败', book.failed_count || 0));
+        overview.append(heading, counts);
+        const output = el('section');
+        const facts = el('dl', 'transcode-detail-facts');
+        facts.append(detailFact('在用优化图', `${book.output_count || 0} 张 · ${bytes(book.actual_bytes)}`),
+          detailFact('最近整批完成', formatTime(book.completed_at)),
+          detailFact('当前规则版本', `#${detailData.current_rule_revision}`),
+          detailFact('本次目标规则', `#${detailData.target_rule_revision}`),
+          detailFact('目标输出参数', formatParameters(detailData.target_parameters)));
+        output.append(el('h3', '', '规则与输出'), facts);
         const profiles = el('section', 'transcode-detail-profiles'); profiles.append(el('h3', '', '当前使用的版本'));
         const active = Array.isArray(detailData.active_profiles) ? detailData.active_profiles : [];
         if (!active.length) profiles.append(el('p', 'transcode-hint', '当前使用原图，尚无在用优化版本。'));
         active.forEach(item => { const entry = el('article', 'transcode-detail-profile'); entry.append(el('p', '', formatParameters(item.parameters)), el('p', 'transcode-hint', `规则版本 ${item.parameters?.rule_revision ? '#' + item.parameters.rule_revision : '未记录'} · ${item.count || 0} 张 · ${bytes(item.bytes)}`), el('code', '', item.profile || '未记录')); profiles.append(entry); });
-        detailContent.replaceChildren(facts, profiles);
+        detailContent.replaceChildren(overview, output, profiles);
       } else {
         const rows = (detailData.pages || []).map(item => {
-          const row = el('article', 'transcode-detail-page'); const heading = el('div', 'transcode-book-heading'); heading.append(el('h3', '', `第 ${Number(item.page_index) + 1} 页`), el('span', 'transcode-status', item.status === 'unmatched' ? '未命中规则' : ({ pending: '未处理', running: '处理中', success: '成功', failed: '失败' }[item.status] || '未处理')));
-          row.append(heading, el('p', 'transcode-hint', `原图 ${bytes(item.source_bytes)} · ${item.width || 0} × ${item.height || 0}`));
+          const row = el('article', 'transcode-detail-page');
+          const heading = el('div', 'transcode-book-heading');
+          const pageStatus = el('span', 'transcode-status', { unmatched: '未命中规则', pending: '未处理', running: '处理中', success: '成功', failed: '失败' }[item.status] || '未处理');
+          if (item.status === 'failed' || item.status === 'running') pageStatus.classList.add('transcode-status-' + item.status);
+          heading.append(el('h3', '', `第 ${Number(item.page_index) + 1} 页`), pageStatus);
+          row.append(heading, el('p', 'transcode-hint', `原图 ${bytes(item.source_bytes)} · ${item.width && item.height ? item.width + ' × ' + item.height : '尺寸未记录'}`));
           if (item.reasons?.length) row.append(el('p', 'transcode-hint', item.reasons.join(' · ')));
           if (item.active_path) row.append(el('p', '', `在用 ${bytes(item.active_bytes)} · ${formatParameters(item.active_parameters)}`));
           if (item.desired_path && item.desired_path !== item.active_path) row.append(el('p', '', `本次输出 ${bytes(item.desired_bytes)} · ${formatParameters(item.desired_parameters)}`));
-          row.append(pathRow('原图', item.original_path)); if (item.archive_entry) row.append(pathRow('压缩包内页', item.archive_entry));
-          if (item.active_path) row.append(pathRow('在用优化图', item.active_path));
-          if (item.desired_path && item.desired_path !== item.active_path) row.append(pathRow('本次优化图', item.desired_path));
-          if (item.error) row.append(el('p', 'form-error', item.error)); return row;
+          if (item.error) row.append(el('p', 'form-error', item.error));
+          const paths = el('details', 'transcode-detail-paths');
+          paths.append(el('summary', '', '文件路径'), pathRow('原图', item.original_path));
+          if (item.archive_entry) paths.append(pathRow('压缩包内页', item.archive_entry));
+          if (item.active_path) paths.append(pathRow('在用优化图', item.active_path));
+          if (item.desired_path && item.desired_path !== item.active_path) paths.append(pathRow('本次优化图', item.desired_path));
+          row.append(paths);
+          return row;
         });
         detailContent.replaceChildren(...rows); if (!rows.length) detailContent.append(el('p', 'transcode-hint', '没有图片记录。'));
       }
@@ -234,7 +269,12 @@
       catch (error) { if (request === detailRequest && generation === state.generation && error.status !== 401) { detailError.textContent = error.message; detailError.hidden = false; } }
       finally { if (request === detailRequest && generation === state.generation) { detailLoading = false; renderDetails(); } }
     }
-    function openDetails(book) { detailRequest += 1; detailBook = book; detailData = null; detailTab = 'basic'; detailLoading = false; detailTitle.textContent = (book.title || '作品') + ' · 优化详情'; detailDialog.showModal(); loadDetails(); }
+    function openDetails(book) {
+      detailRequest += 1; detailBook = book; detailData = null; detailTab = 'basic'; detailLoading = false;
+      detailCaption.textContent = [book.library_name, book.title || '未命名作品'].filter(Boolean).join(' · ');
+      detailCaption.title = detailCaption.textContent;
+      detailDialog.showModal(); loadDetails();
+    }
     let confirmOperation = null;
     confirm.addEventListener('click', () => { if (confirmOperation && !state.busy) confirmOperation(); });
     function openConfirm(heading, content, confirmText, operation) { title.textContent = heading; body.replaceChildren(...content); confirm.textContent = confirmText; dialogError.hidden = true; dialogError.textContent = ''; confirmOperation = operation; dialog.showModal(); }
@@ -337,6 +377,7 @@
       const retained = new Set(rows);
       Array.from(controls.list.children).forEach(row => { if (!retained.has(row)) row.remove(); });
       rows.forEach((row, index) => { if (controls.list.children[index] !== row) controls.list.insertBefore(row, controls.list.children[index] || null); });
+      if (boardControls) for (const row of rows) boardControls.mountToggle(row.querySelector('input'), { scope: controls.list });
       controls.empty.hidden = Boolean(books.length); controls.empty.textContent = state.loading && !state.snapshot ? '正在读取优化记录…' : currentBooks().length ? '没有符合筛选条件的作品。' : state.tab === 'ignored' ? '暂无忽略的作品。' : '暂无命中规则的作品。';
       controls.all.disabled = state.busy || !books.length;
       renderSelection();
@@ -454,6 +495,12 @@
     }
     document.addEventListener?.('visibilitychange', () => { if (document.hidden) stopLoad(); else if (state.active && state.tab !== 'rules') load(); });
     fillRules(defaultRules); switchTab('tasks', false); renderBooks();
+    controls.enabled.setAttribute('role', 'switch');
+    if (boardControls) {
+      boardControls.mountToggle(controls.all);
+      boardControls.mountTabs(tabs, { showIndicator: false });
+      boardControls.mountTabs(detailTabs, { showIndicator: false });
+    }
     return {
       show(tab = 'tasks') { state.active = true; host.hidden = false; switchTab(tab, false); syncFilters(); load(); },
       hide() { state.active = false; host.hidden = true; statusFilter.hide(); libraryFilter.hide(); stopLoad(); if (dialog.open && !state.busy) dialog.close(); if (previewDialog.open) previewDialog.close(); if (detailDialog.open) detailDialog.close(); },

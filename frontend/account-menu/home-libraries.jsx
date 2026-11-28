@@ -17,7 +17,7 @@ export function mountHomeLibraries(host) {
   const trackId = host.id + '-track';
   const label = host.dataset.libraryLabel;
   const arrowLabels = { previous: `向左浏览${label}`, next: `向右浏览${label}` };
-  return cards => root.render(
+  const render = cards => root.render(
     <DirectionProvider locale="zh-CN">
       <Carousel aria-label={label} trackId={trackId} arrowLabels={arrowLabels} edgeArrows showDots={false}
         className="home-library-carousel min-w-0">
@@ -29,4 +29,6 @@ export function mountHomeLibraries(host) {
       </Carousel>
     </DirectionProvider>,
   );
+  render.unmount = () => root.unmount();
+  return render;
 }

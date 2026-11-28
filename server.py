@@ -64,7 +64,7 @@ from network_settings import (NetworkSettings, ENTRY_COOKIE, ENTRY_SECONDS,
                               SHARE_STATIC, SHARE_PAGE, SHARE_GET, SHARE_POST)
 from https_settings import HTTPSSettingsError, MAX_CERTIFICATE_BODY_BYTES, load_context
 
-VERSION = "0.9.8"
+VERSION = "0.9.9"
 MEDIA_TYPES = {"manga_jp", "manga_kr", "comic_us", "photo", "magazine"}
 LIBRARY_ORDER_SQL = "l.display_order IS NULL,l.display_order,l.created_at,l.id"
 IMAGE_TYPES = {
@@ -537,6 +537,8 @@ class Library:
         self.current_scan = None
         self.scan_activity_lock = threading.Lock()
         self.scan_activity = None
+        self.scan_event_condition = threading.Condition()
+        self.scan_event_listeners = {}
         self.attempt_lock = threading.Lock()
         self.auth_lock = threading.RLock()
         self.attempts: dict[str, deque] = {}
@@ -617,17 +619,22 @@ class Library:
                     connection.execute(f'''CREATE TRIGGER "{name}" AFTER {operation.upper()} ON "{table}"{condition}
                         BEGIN UPDATE catalog_revision SET value=value+1 WHERE id=1; END''')
 
+    @staticmethod
+    def _visible_library_scope(actor):
+        clause = "l.id NOT IN (SELECT library_id FROM user_hidden_libraries WHERE user_id=?)"
+        arguments = [actor["id"]]
+        if actor["role"] != "admin":
+            clause += " AND l.id IN (SELECT library_id FROM user_libraries WHERE user_id=?)"
+            arguments.append(actor["id"])
+        return clause, arguments
+
     def catalog_status(self):
         """Cheap, account-scoped invalidation token; never plans/generates covers."""
         with self.state_lock, closing(self.connect()) as connection:
             connection.execute("BEGIN")
             actor = self._actor(connection)
             revision = connection.execute("SELECT value FROM catalog_revision WHERE id=1").fetchone()[0]
-            clause = "l.id NOT IN (SELECT library_id FROM user_hidden_libraries WHERE user_id=?)"
-            arguments = [actor["id"]]
-            if actor["role"] != "admin":
-                clause += " AND l.id IN (SELECT library_id FROM user_libraries WHERE user_id=?)"
-                arguments.append(actor["id"])
+            clause, arguments = self._visible_library_scope(actor)
             rows = connection.execute("""SELECT l.id,c.selection,c.source_signature,c.ready_signature,
                 c.cache_file,c.deferred,c.retry_after FROM media_libraries l
                 LEFT JOIN library_cover_cache c ON c.library_id=l.id WHERE """ + clause, arguments).fetchall()
@@ -1070,6 +1077,7 @@ class Library:
                 raise ReaderError("扫描排除规则需要是文字数组，最多 100 条，每条最多 300 个字符。")
             rules = [rule.strip().replace("\\", "/") for rule in rules
                      if rule.strip() and not rule.strip().startswith("#")]
+            index_sources_removed = False
             if library_id is None:
                 library_id = secrets.token_hex(12)
                 connection.execute("""INSERT INTO media_libraries
@@ -1087,8 +1095,11 @@ class Library:
                 marks = ",".join("?" for _ in paths)
                 # A root removal cannot redirect an old relative page manifest
                 # into a different selected root while the rescan is running.
-                connection.execute(f"UPDATE books SET active=0 WHERE library_id=? AND source_root NOT IN ({marks})",
-                                   [library_id, *paths])
+                index_sources_removed = connection.execute(
+                    f"UPDATE books SET active=0 WHERE library_id=? AND active=1 AND source_root NOT IN ({marks})",
+                    [library_id, *paths]).rowcount > 0
+                if index_sources_removed:
+                    self.image_search.queue_catalogue_check(connection)
             if apply_reading_defaults:
                 # Include temporarily excluded or missing books so they still
                 # inherit these defaults when a future scan restores them.
@@ -1099,6 +1110,8 @@ class Library:
             # a listing must not observe removed roots before polling is active.
             connection.commit()
             self.start_scan(library_id)
+        if index_sources_removed:
+            self.image_search.wake_catalogue_check()
         if incremental_scan or previous.get("incremental_scan"):
             self.change_monitor.refresh()
         return {"library": next(item for item in self.libraries(include_hidden=True)["libraries"] if item["id"] == library_id)}
@@ -1152,6 +1165,7 @@ class Library:
             self._clear_book_records(connection, book_ids)
             connection.execute(f"DELETE FROM books WHERE library_id IN ({marks})", ids)
             connection.execute(f"DELETE FROM media_libraries WHERE id IN ({marks})", ids)
+            self.image_search.queue_catalogue_check(connection)
             connection.commit()
             self.pending_scans.difference_update(ids)
             for library_id in ids:
@@ -1159,7 +1173,7 @@ class Library:
             for book_id in book_ids:
                 self._prune_covers(book_id, set())
             self.transcoding.remove_books(book_ids)
-            self.image_search.reconcile()
+            self.image_search.wake_catalogue_check()
         self.pdf.prune()
         self.change_monitor.refresh()
         return {"removed": ids}
@@ -1206,11 +1220,12 @@ class Library:
             # The retained ID/path is a persistent scan exclusion, including
             # while an already running scan is preparing its old snapshot.
             connection.execute(f"UPDATE books SET active=0,removed=1 WHERE id IN ({marks})", ids)
+            self.image_search.queue_catalogue_check(connection)
             connection.commit()
             for book_id in ids:
                 self._prune_covers(book_id, set())
             self.transcoding.remove_books(ids)
-            self.image_search.reconcile()
+            self.image_search.wake_catalogue_check()
         self.pdf.prune()
         return {"removed": ids}
 
@@ -1749,6 +1764,8 @@ class Library:
 
     def close(self):
         self.stop_event.set()
+        with self.scan_event_condition:
+            self.scan_event_condition.notify_all()
         self.change_monitor.close()
         self.source_pages.close()
         with self.scan_timer_condition:
@@ -1801,11 +1818,38 @@ class Library:
                         LOG.exception("Media library scan failed")
                 except Exception:
                     LOG.exception("Media library scan failed")
+                finally:
+                    with self.state_lock:
+                        self.current_scan = None
+                    with self.scan_event_condition:
+                        for pending in self.scan_event_listeners.values():
+                            pending.add(library_id)
+                        self.scan_event_condition.notify_all()
         finally:
             with self.state_lock:
                 if self.scan_thread is threading.current_thread():
                     self.current_scan = None
                     self.scanning = False
+
+    @contextmanager
+    def scan_events(self):
+        listener = object()
+        pending = set()
+        with self.scan_event_condition:
+            if len(self.scan_event_listeners) >= 24:
+                raise ReaderError("扫描通知连接过多，请稍后重试。", 503)
+            self.scan_event_listeners[listener] = pending
+        try:
+            yield pending
+        finally:
+            with self.scan_event_condition:
+                del self.scan_event_listeners[listener]
+
+    def has_visible_scan_event(self, library_ids):
+        with closing(self.connect()) as connection:
+            clause, arguments = self._visible_library_scope(self._actor(connection))
+            rows = connection.execute("SELECT l.id FROM media_libraries l WHERE " + clause, arguments)
+            return any(row["id"] in library_ids for row in rows)
 
     def scan_task_status(self):
         with self.scan_activity_lock:
@@ -2205,13 +2249,16 @@ class Library:
                     (scanned_at, json.dumps(errors, ensure_ascii=False), library_id))
                 index_after = {tuple(row[key] for key in index_columns) for row in connection.execute(
                     "SELECT * FROM books WHERE active=1 AND removed=0 AND " + where, scan_arguments)}
+                index_changed = index_after != index_before or index_sources_changed or errors != old_errors
+                if index_changed:
+                    self.image_search.queue_catalogue_check(connection)
+            if index_changed:
+                self.image_search.wake_catalogue_check()
             LOG.info("Media library %s scan finished: %d books, %d warnings", config["name"], len(found), len(errors))
             self.library_covers.reconcile(library_id)
             if targets is None or any(book["format"] == "pdf" for book in found) or any(
                     book["format"] == "pdf" for book in cached.values()):
                 self.pdf.prune()
-            if index_after != index_before or index_sources_changed or errors != old_errors:
-                self.image_search.reconcile()
             return "warnings" if run["warnings"] else "completed"
         except Exception as error:
             LOG.exception("Media library %s scan failed", config["name"])
@@ -3730,7 +3777,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
         self.connection.settimeout(20)
 
     def log_request(self, code="-", size="-"):
-        if code == 200 and self.path == "/api/image-search/activity":
+        if code == 200 and self.path in {"/api/image-search/activity", "/api/scan/events"}:
             return
         super().log_request(code, size)
 
@@ -3767,6 +3814,42 @@ class ReaderHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def respond_scan_events(self):
+        with self.library.scan_events() as pending:
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"retry: 5000\n: connected\n\n")
+            self.wfile.flush()
+            condition = self.library.scan_event_condition
+            heartbeat_at = time.monotonic() + 15
+            while not self.library.stop_event.is_set():
+                with condition:
+                    condition.wait_for(lambda: pending or self.library.stop_event.is_set(),
+                                       max(0, heartbeat_at - time.monotonic()))
+                    library_ids = pending.copy()
+                    pending.clear()
+                if self.library.stop_event.is_set():
+                    break
+                if library_ids:
+                    try:
+                        self.network_gate()
+                        self.require_auth()
+                        if self.library.has_visible_scan_event(library_ids):
+                            self.wfile.write(b"event: scan-complete\ndata: {}\n\n")
+                            self.wfile.flush()
+                            heartbeat_at = time.monotonic() + 15
+                    except (ReaderError, sqlite3.Error):
+                        break
+                if time.monotonic() >= heartbeat_at:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                    heartbeat_at = time.monotonic() + 15
 
     def session_token(self):
         try:
@@ -4120,6 +4203,16 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/"):
             self.require_auth()
+            if path == "/api/scan/events":
+                if request.query:
+                    raise ReaderError("扫描通知不接受查询参数。")
+                if self.command != "GET":
+                    self.respond({"error": "请使用 GET 接收扫描通知。"}, 405, {"Allow": "GET"})
+                    return
+                if self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
+                    raise ReaderError("不允许跨站接收扫描通知。", 403)
+                self.respond_scan_events()
+                return
             if path == "/api/catalog/status":
                 if request.query:
                     raise ReaderError("目录状态不接受查询参数。")

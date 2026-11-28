@@ -200,9 +200,19 @@ test('the page follows successive mouse moves and returns from the release offse
   assert.deepEqual(animations[1], [{ translate: '99px' }, { translate: '0px' }]);
 });
 
+test('touch drag follows the page and suppresses the follow-up click', () => {
+  const { captured, turns, send } = mousePagerFixture();
+  send('pointerdown', { pointerType: 'touch' });
+  send('pointermove', { pointerType: 'touch', clientX: 105 });
+  send('pointerup', { pointerType: 'touch', clientX: 70 });
+  assert.deepEqual(captured, [1]);
+  assert.deepEqual(turns, [[1, -110]]);
+  assert.equal(send('click'), false);
+});
+
 test('mouse pager ignores canceled gestures, other pointers and a changing page', () => {
   const { context, captured, turns, viewport, send } = mousePagerFixture();
-  send('pointerdown', { pointerType: 'touch' }); send('pointerup', { clientX: 75 });
+  send('pointerdown', { pointerType: 'touch' }); send('pointerup', { pointerType: 'touch', clientX: 180 });
   send('pointerdown', { button: 2 }); send('pointerup', { clientX: 75 });
   send('pointerdown'); send('pointermove', { clientX: 130 }); send('pointercancel'); send('pointerup', { clientX: 75 });
   send('pointerdown'); send('pointerup', { clientY: 30 });
