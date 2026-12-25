@@ -7,6 +7,7 @@ import { mountOptimizationFilter } from './optimization-filters';
 import { mountIndexScope, mountIndexSpinner, mountLibraryScanOption } from './index-controls';
 import { mountHomeLibraries } from './home-libraries';
 import { mountFormSelect } from './form-select';
+import { mountStoragePage } from './storage-page';
 import { boardControls } from './board-controls';
 
 const iconClass = 'size-5 shrink-0 text-foreground-icon-secondary';
@@ -86,4 +87,4 @@ window.GravelleOptimizationFilter = { mount: mountOptimizationFilter };
 window.GravelleIndexControls = { mountScope: mountIndexScope, mountSpinner: mountIndexSpinner, mountLibraryScanOption };
 window.GravelleHomeLibraries = { mount: mountHomeLibraries };
 window.GravelleFormSelect = { mount: mountFormSelect };
-window.GravelleBoardControls = boardControls;
+window.GravelleBoardControls = { ...boardControls, mountStoragePage };

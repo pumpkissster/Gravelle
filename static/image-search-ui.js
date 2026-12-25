@@ -39,7 +39,7 @@
     }
     if (status.indexing) return status.available ? '索引更新中，可先搜索已收录的图片。' : '正在建立图片索引，请稍后再试。';
     if (!status.available) return '暂无可搜索的图片。';
-    return '搜索你可访问的写真库中的相同或近似图片。';
+    return '在可访问的库中查找相同或近似的图片。';
   }
   function indexProgress(status) {
     const checking = Boolean(status?.enabled && !status?.paused && status?.activity?.stage === 'reconciling');
@@ -72,12 +72,19 @@
       const key = failureKey(item); if (seen.has(key)) return false; seen.add(key); return true;
     });
   }
-  function create({ searchHost, settingsHost, api, post, openBook, isAdmin, toast = () => {}, onManage = () => {}, onOpenFailure = () => {}, mountScope, onActivity = () => {}, onTaskRuns = () => {}, onOpenRuns }) {
+  function create({ searchHost, settingsHost, api, post, openBook, isAdmin, toast = () => {}, onManage = () => {}, onOpenFailure = () => {}, mountScope, mountFileUpload, mountSwitch, createActionButton, onActivity = () => {}, onTaskRuns = () => {}, onOpenRuns }) {
     const document = searchHost.ownerDocument;
-    const state = { active: false, managing: false, watching: false, working: false, status: null, file: null, mime: '', url: '', results: [], searched: false, searching: false, busy: false, timer: null, statusRequest: null, generation: 0, fileGeneration: 0, catalog: '' };
+    const state = { active: false, managing: false, watching: false, working: false, status: null, pendingEnabled: null, file: null, mime: '', url: '', results: [], searched: false, searching: false, busy: false, timer: null, statusRequest: null, generation: 0, fileGeneration: 0, catalog: '' };
     const queryGate = createRequestGate(); const search = {}; const settings = {};
+    let searchLibraries = [], searchSelection = null, searchScopeUI, searchScopeKey = '';
     const failures = { expanded: false, page: 1, pageSize: 20, items: [], total: 0, selected: new Set(), request: null, generation: 0, loading: false, busy: false, loaded: false, observedCount: null };
-    function el(tag, cls, text) { const item = document.createElement(tag); if (cls) item.className = cls; if (text !== undefined) item.textContent = String(text); return item; }
+    function el(tag, cls, text) {
+      if (tag === 'button') {
+        const action = createActionButton?.(cls, text);
+        if (action) return action;
+      }
+      const item = document.createElement(tag); if (cls) item.className = cls; if (text !== undefined) item.textContent = String(text); return item;
+    }
     function button(text, cls, action) { const item = el('button', cls || 'button button-secondary', text); item.type = 'button'; item.addEventListener('click', action); return item; }
     function error(target, message) { target.textContent = message || ''; target.hidden = !message; }
     function releasePreview() { if (state.url) URL.revokeObjectURL(state.url); state.url = ''; search.preview.removeAttribute('src'); }
@@ -98,10 +105,45 @@
       const full = state.active || state.managing;
       if (full || state.watching) state.timer = setTimeout(() => loadStatus(), full ? (state.status?.indexing ? 2500 : 7000) : (state.working ? 3500 : 12000));
     }
+    function changeSearchScope(selection) {
+      if (state.searching || JSON.stringify(selection) === JSON.stringify(searchSelection)) return;
+      searchSelection = selection;
+      clearResults(); renderSearch();
+    }
+    function updateSearchLibraries(payload) {
+      const libraries = payload.enabled && Array.isArray(payload.search_libraries) ? payload.search_libraries : [];
+      const available = new Set(libraries.map(item => item.id));
+      const previous = searchSelection ?? searchLibraries.map(item => item.id);
+      if (previous.some(id => !available.has(id))) {
+        // Do not broaden an explicit filter if its last library disappears.
+        if (searchSelection) searchSelection = searchSelection.filter(id => available.has(id));
+        cancelQuery(); clearResults();
+      }
+      searchLibraries = libraries;
+    }
+    function renderSearchScope() {
+      const visible = Boolean(mountScope && state.status?.enabled && searchLibraries.length);
+      search.scope.hidden = !visible;
+      if (!visible) {
+        if (searchScopeKey) searchScopeUI.clear();
+        searchScopeKey = ''; search.scope.open = false; search.scopeLabel.textContent = '';
+        return;
+      }
+      const key = JSON.stringify([searchLibraries, searchSelection, state.searching]);
+      if (key === searchScopeKey) return;
+      searchScopeKey = key;
+      const selected = searchSelection && new Set(searchSelection);
+      const chosen = selected && searchLibraries.filter(item => selected.has(item.id));
+      search.scopeLabel.textContent = !chosen ? `全部 ${searchLibraries.length} 个库`
+        : !chosen.length ? '请选择要搜索的库' : chosen.length === 1 ? chosen[0].name : `已选 ${chosen.length} 个库`;
+      searchScopeUI ??= mountScope(search.scopeChoices, changeSearchScope);
+      searchScopeUI.update({ libraries: searchLibraries, selection: searchSelection, disabled: state.searching, forSearch: true });
+    }
     function renderSearch() {
+      renderSearchScope();
       search.message.textContent = statusMessage(state.status, isAdmin());
       search.manage.hidden = !isAdmin() || Boolean(state.status?.enabled && state.status?.available);
-      search.run.disabled = !state.file || !state.status?.enabled || !state.status?.available || state.searching;
+      search.run.disabled = !state.file || !state.status?.enabled || !state.status?.available || searchSelection?.length === 0 || state.searching;
       search.run.textContent = state.searching ? '正在搜索…' : '开始搜索';
       search.cancel.hidden = !state.searching;
       search.copy.hidden = Boolean(state.file);
@@ -153,7 +195,8 @@
       if (search.run.disabled) return;
       const request = queryGate.begin(); const file = state.file; state.searching = true; clearResults(); error(search.error, ''); renderSearch();
       try {
-        const payload = await api('/api/image-search/query', { method: 'POST', body: file, headers: { 'Content-Type': state.mime }, signal: request.signal });
+        const scope = searchSelection === null ? '' : '?library_ids=' + searchSelection.map(encodeURIComponent).join(',');
+        const payload = await api('/api/image-search/query' + scope, { method: 'POST', body: file, headers: { 'Content-Type': state.mime }, signal: request.signal });
         if (!request.current()) return;
         state.results = normalizeResults(payload); state.searched = true;
         if (state.status) state.status.indexing = payload.indexing === true;
@@ -164,16 +207,34 @@
     searchHost.classList.add('image-search-page');
     search.message = el('p', 'image-search-status'); search.message.setAttribute('role', 'status');
     const statusRow = el('div', 'image-search-status-row'); search.manage = button('配置图片搜索', 'button button-secondary', onManage); statusRow.append(search.message, search.manage);
+    search.scope = el('details', 'image-search-scope');
+    const scopeSummary = el('summary');
+    search.scopeLabel = el('span', 'image-search-scope-label'); search.scopeLabel.setAttribute('role', 'status');
+    scopeSummary.append(el('strong', '', '搜索范围'), search.scopeLabel);
+    search.scopeChoices = el('div', 'image-index-scope-choices');
+    search.scope.append(scopeSummary, search.scopeChoices);
     search.drop = el('div', 'image-search-drop'); search.input = el('input'); search.input.type = 'file'; search.input.id = 'image-search-file'; search.input.accept = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'; search.input.className = 'sr-only image-search-file';
-    const label = el('label', 'button button-secondary', '选择图片'); label.htmlFor = search.input.id;
-    search.copy = el('div', 'image-search-upload-copy'); search.copy.append(el('strong', '', '用一张图片找到作品'), el('span', '', '拖入或粘贴图片 · JPG、PNG、WebP · 最大 64 MiB'), label);
+    search.copy = el('div', 'image-search-upload-copy');
+    const uploadTrigger = mountFileUpload?.(search.input, {
+      target: search.copy, variant: 'search', label: '选择图片', title: '用一张图片找到作品',
+      description: '支持粘贴 · JPG、PNG、WebP · 最大 64 MiB', onSelect: chooseFile,
+    });
+    if (uploadTrigger) search.drop.classList.add('has-board-upload');
+    else {
+      const label = el('label', 'button button-secondary', '选择图片'); label.htmlFor = search.input.id;
+      search.copy.append(el('strong', '', '用一张图片找到作品'), el('span', '', '拖入或粘贴图片 · JPG、PNG、WebP · 最大 64 MiB'), label);
+    }
     search.previewBox = el('div', 'image-search-preview'); search.previewBox.hidden = true; search.preview = el('img'); search.preview.alt = '待搜索的图片';
     search.filename = el('span', 'image-search-filename');
-    const previewActions = el('div', 'image-search-preview-actions'); const replace = el('label', 'button button-secondary', '更换图片'); replace.htmlFor = search.input.id;
-    const remove = button('移除图片', 'button button-secondary', () => { state.fileGeneration += 1; cancelQuery(); state.file = null; state.mime = ''; releasePreview(); clearResults(); error(search.error, ''); renderSearch(); search.input.focus(); });
+    const previewActions = el('div', 'image-search-preview-actions'); const replace = button('更换图片', 'button button-secondary', () => search.input.click());
+    const remove = button('移除图片', 'button button-secondary', () => { state.fileGeneration += 1; cancelQuery(); state.file = null; state.mime = ''; releasePreview(); clearResults(); error(search.error, ''); renderSearch(); (uploadTrigger || search.input).focus(); });
     previewActions.append(replace, remove); search.previewBox.append(search.preview, search.filename, previewActions);
     search.drop.append(search.input, search.copy, search.previewBox);
-    search.input.addEventListener('change', () => { if (search.input.files[0]) chooseFile(search.input.files[0]); });
+    search.input.addEventListener('change', () => {
+      const file = search.input.files[0];
+      search.input.value = '';
+      if (file) chooseFile(file);
+    });
     search.drop.addEventListener('dragover', event => { event.preventDefault(); search.drop.classList.add('is-dragging'); });
     search.drop.addEventListener('dragleave', event => { if (!search.drop.contains(event.relatedTarget)) search.drop.classList.remove('is-dragging'); });
     search.drop.addEventListener('drop', event => { event.preventDefault(); search.drop.classList.remove('is-dragging'); if (event.dataTransfer?.files?.length) chooseFile(event.dataTransfer.files[0]); });
@@ -185,12 +246,13 @@
     const actions = el('div', 'image-search-actions'); search.run = button('开始搜索', 'button button-primary', runQuery); search.cancel = button('取消', 'button button-secondary', cancelQuery); search.cancel.hidden = true; actions.append(search.run, search.cancel);
     search.error = el('p', 'notice error'); search.error.hidden = true; search.error.setAttribute('role', 'alert'); search.resultHeading = el('h2', 'image-search-results-title'); search.resultHeading.hidden = true;
     search.empty = el('p', 'image-search-status'); search.empty.hidden = true; search.results = el('div', 'image-search-results');
-    searchHost.append(statusRow, search.drop, actions, search.error, search.resultHeading, search.empty, search.results);
+    searchHost.append(statusRow, search.scope, search.drop, actions, search.error, search.resultHeading, search.empty, search.results);
 
     settingsHost.classList.add('image-search-settings');
     const panel = el('section', 'settings-panel'); panel.append(el('h2', '', '图片搜索'));
     const enableRow = el('label', 'setting-row'); const enableText = el('span'); enableText.append(el('strong', '', '建立图片索引'), el('small', '', '在服务端识别图片，用于库内搜索'));
-    settings.enabled = el('input', 'image-search-toggle'); settings.enabled.type = 'checkbox'; settings.enabled.setAttribute('aria-label', '启用图片索引'); settings.enabled.addEventListener('change', () => mutate('/api/image-search/settings', { enabled: settings.enabled.checked })); enableRow.append(enableText, settings.enabled);
+    settings.enabled = el('input'); settings.enabled.type = 'checkbox'; settings.enabled.setAttribute('role', 'switch'); settings.enabled.setAttribute('aria-label', '启用图片索引'); settings.enabled.addEventListener('change', () => mutate('/api/image-search/settings', { enabled: settings.enabled.checked })); enableRow.append(enableText, settings.enabled);
+    mountSwitch?.(settings.enabled);
     settings.message = el('p', 'image-search-status'); settings.message.setAttribute('role', 'status');
     settings.progress = el('progress'); settings.progress.max = 100; settings.progress.setAttribute('aria-label', '图片索引进度'); settings.counts = el('div', 'image-search-index-counts');
     settings.countBefore = el('span'); settings.countAfter = el('span'); settings.failureToggle = button('失败 0 张', 'button button-secondary image-search-failure-toggle', toggleFailures); settings.failureToggle.setAttribute('aria-expanded', 'false'); settings.failureToggle.setAttribute('aria-controls', 'image-search-failure-panel'); settings.counts.append(settings.countBefore, settings.failureToggle, settings.countAfter);
@@ -325,7 +387,10 @@
     function renderSettings() {
       const snapshot = state.status;
       const busy = state.busy || failures.busy;
-      settings.enabled.checked = Boolean(snapshot?.enabled); settings.enabled.disabled = busy || !snapshot;
+      // Keep the user's choice visible until the server confirms or rejects it.
+      settings.enabled.checked = state.pendingEnabled ?? Boolean(snapshot?.enabled);
+      settings.enabled.setAttribute('aria-busy', String(state.pendingEnabled !== null));
+      settings.enabled.disabled = busy || !snapshot;
       settings.message.textContent = statusMessage(snapshot, true);
       const summary = snapshot?.summary || {}; const progress = indexProgress(snapshot);
       settings.progress.value = progress.percent; settings.progress.setAttribute('aria-label', progress.label); settings.progress.hidden = !snapshot?.indexing && !snapshot?.paused;
@@ -347,6 +412,7 @@
         if (generation !== state.generation || request.signal.aborted) return;
         publishActivity(payload);
         if (!full) return;
+        updateSearchLibraries(payload);
         state.status = payload; error(settings.error, payload.error || ''); if (manual) error(search.error, ''); renderSearch(); renderSettings();
         const count = Number(payload.summary?.failed) || 0;
         if (state.managing && failures.expanded && !failures.loading && (count || failures.loaded) && (manual || !failures.loaded || (count !== failures.observedCount && !failures.selected.size && !failurePanel.contains(document.activeElement)))) loadFailures(failures.page);
@@ -364,6 +430,7 @@
       cancelFailures(true);
       const scopeChange = 'library_ids' in body;
       const target = scopeChange ? scopeError : settings.error;
+      state.pendingEnabled = body.enabled ?? null;
       const generation = ++state.generation; state.statusRequest?.abort(); state.statusRequest = null; stopStatus(); state.busy = true; error(target, ''); renderSettings();
       try {
         const payload = await post(path, body);
@@ -374,7 +441,15 @@
         toast(scopeChange ? '索引范围已保存。' : body.action === 'clear' ? '图片索引已清理。' : body.action === 'rebuild' ? '已开始重建图片索引。' : '图片搜索设置已更新。');
       }
       catch (failure) { if (generation === state.generation && failure.status !== 401) error(target, failure.message || '操作失败，请重试。'); }
-      finally { if (generation === state.generation) { state.busy = false; renderSearch(); renderSettings(); if (state.managing && Number(state.status?.summary?.failed)) loadFailures(1); scheduleStatus(); } }
+      finally {
+        if (generation === state.generation) {
+          state.busy = false;
+          state.pendingEnabled = null;
+          renderSearch(); renderSettings();
+          if (state.managing && Number(state.status?.summary?.failed)) loadFailures(1);
+          scheduleStatus();
+        }
+      }
     }
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { stopStatus(); state.statusRequest?.abort(); state.statusRequest = null; }
@@ -388,7 +463,7 @@
       showSettings() { if (!isAdmin() || state.managing) return; if (!state.active) { state.statusRequest?.abort(); state.statusRequest = null; } state.managing = true; renderSettings(); loadStatus(true); },
       hideSettings() { if (!state.managing) return; state.managing = false; scopeDraft = undefined; error(scopeError, ''); renderScope(); cancelFailures(true); if (confirm.open) confirm.close(); if (!state.active) { state.statusRequest?.abort(); state.statusRequest = null; scheduleStatus(); } },
       syncCatalog(signature) { if (state.catalog && state.catalog !== signature) { cancelQuery(); clearResults(); } state.catalog = signature; },
-      reset() { state.generation += 1; state.fileGeneration += 1; state.active = state.managing = state.watching = state.busy = false; publishActivity(null); scopeDraft = undefined; cancelFailures(true); stopStatus(); state.statusRequest?.abort(); state.statusRequest = null; cancelQuery(); releasePreview(); Object.assign(state, { file: null, mime: '', status: null, catalog: '' }); clearResults(); error(search.error, ''); error(settings.error, ''); error(scopeError, ''); search.input.value = ''; if (confirm.open) confirm.close(); renderSearch(); renderSettings(); }
+      reset() { searchLibraries = []; searchSelection = null; state.generation += 1; state.fileGeneration += 1; state.active = state.managing = state.watching = state.busy = false; publishActivity(null); scopeDraft = undefined; cancelFailures(true); stopStatus(); state.statusRequest?.abort(); state.statusRequest = null; cancelQuery(); releasePreview(); Object.assign(state, { file: null, mime: '', status: null, pendingEnabled: null, catalog: '' }); clearResults(); error(search.error, ''); error(settings.error, ''); error(scopeError, ''); search.input.value = ''; if (confirm.open) confirm.close(); renderSearch(); renderSettings(); }
     };
   }
   return { maxBytes, fileError, imageType, statusMessage, indexProgress, normalizeResults, normalizeFailures, failureKey, createRequestGate, create };

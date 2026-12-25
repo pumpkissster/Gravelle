@@ -29,6 +29,7 @@
   <script src="/epub-reader.js" defer></script>
   <script src="/sharing-ui.js" defer></script>
   <script src="/network-settings-ui.js" defer></script>
+  <script src="/webdav-ui.js" defer></script>
   <script src="/catalog-render.js" defer></script>
   <script src="/release-date-model.js" defer></script>
   <script src="/release-date-picker.js" defer></script>
@@ -112,7 +113,13 @@
       <header class="topbar"><button id="nav-toggle" class="icon-button mobile-menu" aria-label="打开主菜单" aria-expanded="false" aria-controls="sidebar"><svg aria-hidden="true"><use href="#i-menu"/></svg></button></header>
       <section class="library-heading"><div class="heading-identity"><span id="model-heading-avatar" class="model-heading-avatar" hidden></span><div class="heading-copy"><h1 id="library-title">主页</h1><p class="heading-description" id="heading-description">把喜欢的影像，收进自己的藏馆。</p></div></div><div class="library-actions"><button id="create-library" class="button button-primary">＋ 创建写真库</button><button id="edit-library" class="button button-secondary" hidden><svg><use href="#i-settings"/></svg>编辑写真库</button><button id="edit-model" type="button" class="button button-secondary" hidden><svg><use href="#i-edit"/></svg>编辑模特</button><button id="selection-manage" type="button" class="button button-secondary" hidden aria-pressed="false" aria-controls="selection-toolbar"><svg><use href="#i-settings"/></svg><span>管理</span></button><button id="create-model" class="button button-primary" hidden>＋ 新建模特</button></div></section>
       <div id="notice" class="notice" role="status" hidden></div>
-      <section id="selection-toolbar" class="selection-toolbar" aria-label="批量操作" hidden><button id="selection-toggle" class="button button-secondary" type="button" aria-pressed="false">完成管理</button><span id="selection-count" class="selection-count" role="status" aria-live="polite" hidden>已选择 0 项</span><button id="selection-all" class="button button-secondary" type="button" hidden>全选</button><div class="selection-actions"><button id="selection-order" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>调整顺序</button><button id="selection-models" class="button button-secondary" type="button" hidden>修改模特</button><button id="selection-remove" class="button button-danger" type="button" hidden>移除</button><button id="selection-scan" class="button button-secondary" type="button" hidden><svg><use href="#i-refresh"/></svg>立即扫描</button><button id="selection-favorite" class="button button-secondary" type="button" hidden><svg><use href="#i-heart"/></svg>收藏</button><button id="selection-random" class="button button-primary" type="button" hidden>随机阅读</button></div></section>
+      <section id="selection-toolbar" class="selection-toolbar" aria-label="批量操作" hidden>
+        <button id="selection-toggle" class="button button-secondary" type="button" aria-pressed="false">完成管理</button>
+        <span id="selection-count" class="selection-count" role="status" aria-live="polite" hidden>已选择 0 项</span>
+        <button id="selection-all" class="button button-secondary" type="button" hidden>全选</button>
+        <button id="selection-unused" class="button button-secondary" type="button" hidden title="只选择没有关联作品、目录或媒体库默认设置的模特">只选未使用</button>
+        <div class="selection-actions"><button id="selection-order" class="button button-secondary" type="button" aria-haspopup="dialog" hidden>调整顺序</button><button id="selection-models" class="button button-secondary" type="button" hidden>修改模特</button><button id="selection-remove" class="button button-danger" type="button" hidden>移除</button><button id="selection-scan" class="button button-secondary" type="button" hidden><svg><use href="#i-refresh"/></svg>立即扫描</button><button id="selection-favorite" class="button button-secondary" type="button" hidden><svg><use href="#i-heart"/></svg>收藏</button><button id="selection-random" class="button button-primary" type="button" hidden>随机阅读</button></div>
+      </section>
       <section id="library-overview" class="library-home" aria-labelledby="library-title" hidden>
         <div class="shelf-tools library-overview-tools">
           <label class="search-box"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="library-name-search" type="search" placeholder="按库名搜索" aria-label="搜索库名" autocomplete="off" maxlength="500"></label>
@@ -195,70 +202,11 @@
     </footer>
   </dialog>
 
-  <dialog id="profile-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="profile-title">
-    <form id="profile-form" novalidate>
-      <header class="dialog-header"><h2 id="profile-title">编辑用户信息</h2><button id="profile-close" class="icon-button" type="button" aria-label="关闭用户信息"><svg><use href="#i-close"/></svg></button></header>
-      <div class="profile-tabs" role="tablist" aria-label="用户信息栏目"><button id="profile-tab-basic" type="button" role="tab" aria-selected="true" aria-controls="profile-basic">基本配置</button><button id="profile-tab-permissions" type="button" role="tab" aria-selected="false" aria-controls="profile-permissions" tabindex="-1">权限</button></div>
-      <div class="dialog-body">
-        <section id="profile-basic" role="tabpanel" aria-labelledby="profile-tab-basic">
-          <label class="library-field" for="profile-avatar-upload">头像</label><div class="avatar-editor"><img id="profile-avatar-preview" class="avatar-editor-preview" alt="用户头像预览"><div><input id="profile-avatar-upload" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"><button id="profile-avatar-reset" class="button button-secondary" type="button">恢复默认头像</button><p class="field-hint">支持 JPG、PNG 和 WebP 图片。</p></div></div>
-          <label class="library-field" for="profile-username">用户名</label><input id="profile-username" minlength="2" maxlength="40" autocomplete="username" required>
-          <div class="profile-password-group"><h3>修改密码</h3><p class="field-hint">不修改密码时，以下三项留空。</p><label class="library-field" for="profile-current-password">当前密码</label><input id="profile-current-password" type="password" maxlength="256" autocomplete="current-password"><label class="library-field" for="profile-password">新密码</label><input id="profile-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="至少 8 个字符"><label class="library-field" for="profile-password-confirm">确认新密码</label><input id="profile-password-confirm" type="password" maxlength="256" autocomplete="new-password"></div>
-        </section>
-        <section id="profile-permissions" role="tabpanel" aria-labelledby="profile-tab-permissions" hidden>
-          <div id="my-libraries-panel" class="profile-library-panel">
-            <h3>媒体库显示</h3>
-            <p class="field-hint">按当前账号选择要显示的写真库和杂志库。</p>
-            <p id="my-libraries-status" class="settings-intro" role="status" aria-live="polite"></p>
-            <div class="visibility-selection-tools">
-              <label class="profile-visibility-all">
-                <input class="sr-only" id="my-libraries-all" type="checkbox">
-                <span class="profile-visibility-check" aria-hidden="true"></span>
-                <span>全部显示</span>
-              </label>
-              <button id="my-libraries-none" class="button button-secondary" type="button">全部隐藏</button>
-            </div>
-            <div id="my-libraries-options" class="library-visibility-grid"></div>
-          </div>
-        </section>
-        <p id="profile-error" class="form-error" role="alert" hidden></p>
-      </div>
-      <footer class="dialog-footer"><button id="profile-save" class="button button-primary" type="submit">保存修改</button></footer>
-    </form>
-  </dialog>
+  <dialog id="profile-dialog" class="settings-dialog account-dialog" aria-labelledby="profile-title"></dialog>
 
   <dialog id="users-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="users-title"><header class="dialog-header"><h2 id="users-title">子账户管理</h2><button id="users-close" class="icon-button" type="button" aria-label="关闭子账户管理"><svg><use href="#i-close"/></svg></button></header><div class="dialog-body"><p id="users-status" class="settings-intro" role="status" aria-live="polite"></p><div id="users-list" class="users-list"></div></div><footer class="dialog-footer"><button id="users-done" class="button button-secondary" type="button">关闭</button><button id="user-create" class="button button-primary" type="button">＋ 新增用户</button></footer></dialog>
 
-  <dialog id="user-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="user-dialog-title">
-    <form id="user-form" novalidate>
-      <header class="dialog-header"><h2 id="user-dialog-title">新增用户</h2><button id="user-close" class="icon-button" type="button" aria-label="关闭用户编辑"><svg><use href="#i-close"/></svg></button></header>
-      <div class="profile-tabs" role="tablist" aria-label="子账户信息栏目"><button id="user-tab-basic" type="button" role="tab" aria-selected="true" aria-controls="user-basic">基本配置</button><button id="user-tab-permissions" type="button" role="tab" aria-selected="false" aria-controls="user-permissions" tabindex="-1">权限</button></div>
-      <div class="dialog-body">
-        <section id="user-basic" role="tabpanel" aria-labelledby="user-tab-basic">
-          <label class="library-field" for="user-username">用户名</label><input id="user-username" minlength="2" maxlength="40" autocomplete="off" required>
-          <label id="user-password-label" class="library-field" for="user-password">密码</label><input id="user-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="至少 8 个字符">
-          <label class="library-field" for="user-password-confirm">确认密码</label><input id="user-password-confirm" type="password" maxlength="256" autocomplete="new-password">
-          <label class="model-checkbox user-enabled"><input id="user-enabled" type="checkbox" checked><span>启用此账号</span></label>
-        </section>
-        <section id="user-permissions" role="tabpanel" aria-labelledby="user-tab-permissions" hidden>
-          <div class="profile-library-panel">
-            <h3>媒体库访问</h3>
-            <div class="visibility-selection-tools">
-              <label class="profile-visibility-all">
-                <input class="sr-only" id="user-libraries-all" type="checkbox">
-                <span class="profile-visibility-check" aria-hidden="true"></span>
-                <span>全部授权</span>
-              </label>
-              <button id="user-libraries-none" class="button button-secondary" type="button">取消全部</button>
-            </div>
-            <div id="user-libraries" class="library-visibility-grid"></div>
-          </div>
-        </section>
-        <p id="user-error" class="form-error" role="alert" hidden></p>
-      </div>
-      <footer class="dialog-footer"><button id="user-delete" class="button button-danger" type="button" hidden>删除用户</button><button id="user-save" class="button button-primary" type="submit">保存</button></footer>
-    </form>
-  </dialog>
+  <dialog id="user-dialog" class="settings-dialog account-dialog" aria-labelledby="user-title"></dialog>
 
   <dialog id="library-order-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="library-order-title" aria-describedby="library-order-description">
     <header class="dialog-header">
@@ -284,12 +232,33 @@
       <section id="library-cover-editor" class="library-cover-editor" hidden><img id="library-cover-preview" alt="写真库封面预览"><div><button id="library-cover-shuffle" type="button" class="button button-secondary">换一组封面</button><p id="library-cover-status" class="field-hint" role="status" hidden></p></div></section>
       <label class="library-field" for="library-type">写真库类型</label><select id="library-type"><option value="photo">写真</option></select>
       <div class="form-columns"><div><label class="library-field" for="library-mode">默认阅读方式</label><select id="library-mode"><option value="single">单页</option><option value="double">双页</option><option value="webtoon">条漫 · 连续滚动</option></select></div><div><label class="library-field" for="library-direction">默认阅读方向</label><select id="library-direction"><option value="ltr">从左到右</option><option value="rtl">从右到左</option></select></div></div>
-      <div id="library-apply-reading-field" hidden><label class="model-checkbox library-field"><input id="library-apply-reading" type="checkbox"><span>全部作品跟随写真库阅读设置</span></label></div>
-      <div id="library-hide-date-field"><label class="model-checkbox library-field"><input id="library-hide-date" type="checkbox"><span>作品名称隐藏开头日期</span></label></div>
-      <label class="library-field" for="library-path">媒体目录路径 <span>必填 · 可添加多个</span></label><div id="library-paths" class="library-paths"></div><button id="library-add-path" type="button" class="button button-secondary library-path-add">＋ 添加目录</button>
-      <section id="directory-picker" class="directory-picker" aria-label="选择媒体目录" hidden><label id="directory-roots-field" class="directory-roots-field" for="directory-roots" hidden><span>根文件夹</span><select id="directory-roots" aria-label="选择根文件夹"></select></label><div class="directory-toolbar"><button id="directory-parent" type="button" class="button button-secondary">上一级</button><code id="directory-current"></code><button id="directory-select" type="button" class="button button-primary">选择此目录</button></div><div id="directory-list"></div><p id="directory-error" class="form-error" role="alert" hidden></p></section>
+      <div id="library-apply-reading-field" hidden><label class="board-switch-row library-field"><span id="library-apply-reading-label">全部作品跟随写真库阅读设置</span><input id="library-apply-reading" type="checkbox" role="switch"></label></div>
+      <div id="library-hide-date-field"><label class="board-switch-row library-field">作品名称隐藏开头日期<input id="library-hide-date" type="checkbox" role="switch"></label></div>
+      <div class="library-field">媒体目录 <span>可添加多个来源</span></div>
+      <div class="library-source-head" aria-hidden="true"><span>存储来源</span><span>文件夹路径</span></div>
+      <div id="library-paths" class="library-paths"></div>
+      <p id="library-source-error" class="form-error" role="alert" hidden></p>
+      <div class="library-source-actions">
+        <button id="library-add-path" type="button" class="button button-secondary">＋ 添加目录</button>
+        <button id="webdav-connect" type="button" class="button button-secondary">添加网盘存储</button>
+      </div>
+      <p id="webdav-library-hint" class="field-hint" hidden>网盘仅扫描图片文件夹，增量扫描只适用于本地目录。</p>
+      <section id="directory-picker" class="directory-picker" aria-label="选择媒体目录" hidden><div class="directory-heading"><strong id="directory-source"></strong><button type="button" id="directory-cancel" class="icon-button" aria-label="关闭浏览"><svg><use href="#i-close"/></svg></button></div><label id="directory-roots-field" class="directory-roots-field" for="directory-roots" hidden><span>根文件夹</span><select id="directory-roots" aria-label="选择根文件夹"></select></label><div class="directory-toolbar"><button id="directory-parent" type="button" class="button button-secondary">上一级</button><code id="directory-current"></code><button id="directory-select" type="button" class="button button-primary">选择此目录</button></div><div id="directory-list"></div><p id="directory-error" class="form-error" role="alert" hidden></p></section>
       <label class="library-field" for="library-excludes">扫描排除规则 <span>可选 · 每行一条</span></label><textarea id="library-excludes" rows="3" placeholder="缩略图/&#10;*_thumb.*"></textarea>
-      <div class="library-field"><div id="library-incremental-scan"></div><p id="library-incremental-hint" class="field-hint">收到文件变更通知后只扫描受影响的作品或目录。部分网络挂载可能漏报，定时扫描可补上遗漏。</p></div>
+      <div class="library-field" id="library-incremental-field"><div id="library-incremental-scan"></div><p id="library-incremental-hint" class="field-hint">收到文件变更通知后只扫描受影响的作品或目录。部分网络挂载可能漏报，定时扫描可补上遗漏。</p></div>
+      <div id="library-cloud-settings" hidden>
+        <label class="library-field" for="library-cloud-interval">网盘扫描频率</label>
+        <select id="library-cloud-interval" aria-describedby="library-cloud-scan-hint">
+          <option value="0">仅手动扫描</option>
+          <option value="3600">每小时</option>
+          <option value="21600">每 6 小时</option>
+          <option value="86400">每 24 小时</option>
+          <option value="-1">跟随全局自动扫描</option>
+        </select>
+        <p id="library-cloud-scan-hint" class="field-hint"></p>
+        <label class="board-switch-row library-field">提前缓存网盘封面<input id="library-cloud-precache" type="checkbox" role="switch" aria-describedby="library-cloud-cache-hint"></label>
+        <p id="library-cloud-cache-hint" class="field-hint">默认在查看时保存缩略图。开启后，扫描完成会在后台逐本读取封面原图，消耗网盘流量。</p>
+      </div>
       <div id="library-author-field"><label class="library-field" for="library-author">默认模特 <span>可选 · 单选</span></label><select id="library-author"><option value="">不设置默认模特</option></select><div id="library-author-new" class="library-author-new" hidden><label class="sr-only" for="library-new-author">新模特名称</label><input id="library-new-author" maxlength="100" placeholder="输入新模特名称" autocomplete="off"><button id="library-create-author" type="button" class="button button-secondary">新建并选择</button></div><p id="library-author-error" class="form-error" role="alert" hidden></p></div>
       <p id="library-form-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-footer"><button id="library-remove" class="button button-danger" type="button" hidden>移除写真库</button><button id="library-save" class="button button-primary" type="submit">创建并扫描</button></footer>
     </form>
@@ -302,7 +271,7 @@
       <label class="library-field" for="metadata-release">发布日期</label><input id="metadata-release" type="date">
       <div class="release-date-field" id="release-date-field" hidden>
         <input class="release-date-text" id="release-date-text" type="text" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" spellcheck="false" aria-describedby="release-date-format">
-        <button class="release-date-open" id="release-date-open" type="button" popovertarget="release-date-calendar" aria-haspopup="dialog" aria-expanded="false" aria-controls="release-date-calendar" aria-label="打开发布日期日历">
+        <button class="release-date-open" id="release-date-open" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="打开发布日期日历">
           <svg aria-hidden="true"><use href="#i-calendar"/></svg>
         </button>
         <span class="sr-only" id="release-date-format">输入四位年份、两位月份和两位日期，使用短横线分隔。</span>
@@ -313,9 +282,8 @@
         <textarea id="metadata-magazine-info" rows="8" aria-describedby="magazine-info-hint" placeholder="【简介】&#10;本期以城市摄影为主题。&#10;&#10;【目录】&#10;第 4 页　封面专题&#10;第 16 页　摄影访谈"></textarea>
         <p id="magazine-info-hint" class="field-hint">用【简介】和【目录】分段，目录每行一条。保存后可在详情查看，也能用正文里的关键词搜索。</p>
       </div>
-      <div id="metadata-model-field"><label class="library-field" for="metadata-model-search">关联模特 <span>可多选</span></label>
-      <div class="metadata-model-tools"><input id="metadata-model-search" type="search" maxlength="100" placeholder="搜索已有模特" autocomplete="off"><button id="metadata-show-new-model" type="button" class="button button-secondary" aria-expanded="false" aria-controls="metadata-new-model-row">新建模特</button></div>
-      <p id="metadata-model-selection" class="field-hint" aria-live="polite"></p><div id="metadata-models" class="model-checkboxes"></div>
+      <div id="metadata-model-field"><label class="library-field" for="metadata-model-search">关联模特 <span id="metadata-model-selection" aria-live="polite">可多选</span></label>
+      <div class="metadata-model-tools"><div id="metadata-models" class="board-field-host"></div><button id="metadata-show-new-model" type="button" class="button button-secondary" aria-expanded="false" aria-controls="metadata-new-model-row">新建模特</button></div>
       <div id="metadata-new-model-row" class="path-field" hidden><input id="metadata-new-model" placeholder="输入新模特名称" maxlength="100" aria-label="新模特名称"><button id="metadata-add-model" type="button" class="button button-secondary">新建并选择</button></div>
       </div><label class="library-field" for="metadata-cover-source">封面图片</label><select id="metadata-cover-source"><option value="page">从作品内选页</option><option value="upload">手动上传封面</option></select>
       <div class="cover-selector metadata-cover-selector"><img id="metadata-cover-preview" alt="当前选中的作品封面"><div>
@@ -324,23 +292,74 @@
       </div></div>
       <p id="metadata-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-footer"><button id="metadata-remove" class="button button-danger" type="button">移除作品</button><button id="metadata-save" type="submit" class="button button-primary">保存资料</button></footer>
     </form>
-    <div class="release-date-calendar" id="release-date-calendar" popover="auto" role="dialog" aria-label="选择发布日期" hidden>
-      <div class="release-date-calendar-header">
-        <button class="release-date-month-button" id="release-date-previous" type="button" aria-label="上个月"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
-        <h3 id="release-date-month" aria-live="polite" aria-atomic="true"></h3>
-        <button class="release-date-month-button" id="release-date-next" type="button" aria-label="下个月"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
-      </div>
-      <table role="grid" aria-labelledby="release-date-month">
-        <thead><tr><th scope="col" aria-label="星期一">一</th><th scope="col" aria-label="星期二">二</th><th scope="col" aria-label="星期三">三</th><th scope="col" aria-label="星期四">四</th><th scope="col" aria-label="星期五">五</th><th scope="col" aria-label="星期六">六</th><th scope="col" aria-label="星期日">日</th></tr></thead>
-        <tbody id="release-date-days"></tbody>
-      </table>
-      <div class="release-date-calendar-footer">
-        <button id="release-date-clear" type="button">清除</button>
-        <button id="release-date-today" type="button">今天</button>
-      </div>
-    </div>
   </dialog>
-  <dialog id="model-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="model-dialog-title"><form id="model-form"><header class="dialog-header"><h2 id="model-dialog-title">编辑模特</h2><button id="model-close" type="button" class="icon-button" aria-label="关闭模特编辑"><svg><use href="#i-close"/></svg></button></header><div class="dialog-body"><label class="library-field" for="model-avatar-upload">模特头像</label><div class="avatar-editor"><img id="model-avatar-preview" class="avatar-editor-preview" alt="模特头像预览"><div><input id="model-avatar-upload" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"><div class="model-avatar-actions"><button id="model-avatar-regenerate" class="button button-secondary" type="button" hidden><svg><use href="#i-refresh"/></svg><span>重新生成头像</span></button><button id="model-avatar-reset" class="button button-secondary" type="button">恢复默认头像</button></div><p class="field-hint">支持 JPG、PNG 和 WebP 图片。随机生成时优先围绕人脸裁切，保存后生效。</p><p id="model-avatar-status" class="field-hint" role="status" aria-live="polite" hidden></p></div></div><label class="library-field" for="model-name">模特名称</label><input id="model-name" required maxlength="100" autocomplete="off"><p id="model-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-footer"><button id="model-remove" class="button button-danger" type="button" hidden>删除模特</button><button id="model-save" class="button button-primary" type="submit">保存</button></footer></form></dialog>
+  <dialog id="webdav-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="webdav-title">
+    <form id="webdav-form">
+      <header class="dialog-header">
+        <h2 id="webdav-title">连接网盘</h2>
+        <button type="button" class="icon-button" id="webdav-close" aria-label="关闭网盘设置"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <div class="dialog-body">
+        <div id="webdav-fields">
+          <p id="webdav-linked" class="field-hint" hidden></p>
+          <div class="webdav-intro" id="webdav-intro">
+            <strong>通过 OpenList 或 WebDAV 接入</strong>
+            <p>先在 OpenList 挂载 115、夸克、阿里云盘或百度网盘。一个连接就能浏览多个网盘。</p>
+            <a href="https://doc.oplist.org/guide/advanced/webdav" target="_blank" rel="noopener noreferrer">查看 OpenList 配置说明 ↗</a>
+          </div>
+          <label for="webdav-name" class="library-field">连接名称</label>
+          <input id="webdav-name" required maxlength="40" autocomplete="off" placeholder="例如：家里的网盘">
+          <label for="webdav-url" class="library-field">WebDAV 地址</label>
+          <input id="webdav-url" required maxlength="1024" autocomplete="off" placeholder="http://192.168.1.10:5244/dav/" inputmode="url" dir="ltr">
+          <div class="webdav-credentials">
+            <div><label for="webdav-user" class="library-field">用户名</label><input id="webdav-user" required maxlength="1024" autocomplete="off"></div>
+            <div><label for="webdav-password" class="library-field">密码</label><input id="webdav-password" type="password" required maxlength="1024" autocomplete="new-password"></div>
+          </div>
+          <p class="field-hint">请使用 WebDAV 只读账号，勿填写网盘原始密码。连接信息加密保存在本机资料目录。</p>
+        </div>
+        <p id="webdav-status" class="field-hint" role="status" hidden></p>
+        <p id="webdav-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer" id="webdav-actions">
+        <button id="webdav-test" type="button" class="button button-secondary">测试连接</button>
+        <button id="webdav-save" type="submit" class="button button-primary">保存并浏览</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="model-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="model-dialog-title">
+    <form id="model-form">
+      <header class="dialog-header">
+        <h2 id="model-dialog-title">编辑模特</h2>
+        <button id="model-close" type="button" class="icon-button" aria-label="关闭模特编辑"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <div class="dialog-body">
+        <div class="avatar-editor" role="group" aria-label="模特头像">
+          <div id="model-avatar-picker">
+            <label for="model-avatar-upload"><img id="model-avatar-preview" class="avatar-editor-preview" src="/default-avatar.png" alt="模特头像预览"></label>
+          </div>
+          <input id="model-avatar-upload" aria-label="上传头像" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp">
+          <div class="model-avatar-note">
+            <p id="model-avatar-status" class="field-hint" role="status" aria-live="polite" hidden></p>
+            <p id="model-avatar-error" role="alert" class="field-hint" hidden></p>
+            <p id="model-avatar-hint" class="field-hint">JPG、PNG 或 WebP，最大 6 MiB</p>
+          </div>
+          <div class="model-avatar-actions">
+            <button id="model-avatar-regenerate" class="button button-secondary" type="button" hidden>
+              <svg aria-hidden="true"><use href="#i-refresh"/></svg><span>从作品生成</span>
+            </button>
+            <button id="model-avatar-reset" class="button button-secondary" type="button">恢复默认</button>
+          </div>
+        </div>
+        <label class="library-field" for="model-name">模特名称</label>
+        <input id="model-name" required maxlength="100" autocomplete="off">
+        <p id="model-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer">
+        <button id="model-remove" class="button button-danger" type="button" hidden>删除模特</button>
+        <button id="model-save" class="button button-primary" type="submit">保存</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="bookmark-dialog" class="settings-dialog library-dialog compact-dialog" aria-labelledby="bookmark-dialog-title"><form id="bookmark-form"><header class="dialog-header"><h2 id="bookmark-dialog-title">添加书签</h2><button id="bookmark-close" type="button" class="icon-button" aria-label="关闭书签编辑"><svg><use href="#i-close"/></svg></button></header><div class="dialog-body"><p id="bookmark-page-label" class="settings-intro"></p><label class="library-field" for="bookmark-note">备注 <span>可选</span></label><input id="bookmark-note" maxlength="500" placeholder="留下这一页的印象…"><p id="bookmark-error" class="form-error" role="alert" hidden></p></div><footer class="dialog-footer"><button id="bookmark-save" class="button button-primary" type="submit">保存书签</button></footer></form></dialog>
   <dialog id="reader" class="reader" aria-labelledby="reader-title" data-theme="dark" data-mode="single" data-fit="height">
     <div class="reader-shell"><header class="reader-toolbar"><button id="reader-close" class="icon-button" aria-label="关闭阅读器，返回书架"><svg><use href="#i-left"/></svg></button><button id="reader-chapters" class="icon-button" aria-label="打开章节目录" aria-expanded="false" aria-controls="chapter-drawer"><svg><use href="#i-book"/></svg></button><div class="reader-title-wrap"><h2 id="reader-title"></h2><span id="reader-series"></span></div><div class="reader-options"><label><span class="sr-only">阅读方式</span><select id="reader-mode" title="阅读方式"><option value="single">单页</option><option value="double">双页</option><option value="webtoon">条漫</option></select></label><label><span class="sr-only">翻页方向</span><select id="reader-direction" title="翻页方向"><option id="reader-direction-vertical" value="ttb" hidden>从上到下</option><option value="ltr">左 → 右</option><option value="rtl">右 → 左</option></select></label><label><span class="sr-only">图片适配</span><select id="reader-fit" title="图片适配"><option value="height">适应屏幕</option><option value="width">适应宽度</option></select></label></div>
@@ -355,8 +374,8 @@
           <button id="reader-help" class="icon-button" aria-label="查看阅读快捷键" title="阅读帮助"><svg aria-hidden="true"><use href="#i-help"/></svg></button>
         </div>
         <section id="reader-menu" class="reader-menu" aria-label="双页设置" hidden>
-          <label><input id="cover-alone" type="checkbox" checked> 封面单独显示</label>
-          <label><input id="spread-offset" type="checkbox"> 跨页配对校正</label>
+          <label>封面单独显示<input id="cover-alone" type="checkbox" role="switch" checked></label>
+          <label>跨页配对校正<input id="spread-offset" type="checkbox" role="switch" checked></label>
           <small>双页在窄屏下自动显示为单页。</small>
         </section>
       </footer>

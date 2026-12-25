@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, PropertyMock, patch
 
 from desktop.core import LauncherConfig, load_config, save_config
-from desktop.launcher import LauncherWindow, rounded_button_surface
+from desktop.launcher import LauncherWindow, PAGE, rounded_control_surface
 from desktop.runtime import ServerController
 
 
@@ -136,21 +136,21 @@ class MultipleRootWindowTests(unittest.TestCase):
 
     def test_rounded_button_elements_keep_transparent_corners_and_parent_surfaces(self):
         style = self.window.ttk.Style(self.root)
-        expected = {"TButton", "Compact.TButton", "Page.Compact.TButton", "Folder.TButton",
-                    "Remove.TButton", "Outline.TButton", "Accent.TButton"}
-        self.assertEqual(set(self.window.button_images), expected)
-        for name, images in self.window.button_images.items():
+        # Compact and folder controls inherit the standard button artwork.
+        for name in ("TButton", "Compact.TButton", "Folder.TButton", "Remove.TButton", "Accent.TButton"):
             with self.subTest(style=name):
                 layout = style.layout(name)
-                self.assertEqual(layout[0][0], self.window.button_surface_elements[name])
+                palette = name if name in ("Remove.TButton", "Accent.TButton") else "TButton"
+                self.assertEqual(layout[0][0], f"Gravelle{id(self.window)}.{palette}.surface")
                 self.assertNotIn("Button.focus", str(layout))
-                self.assertEqual(style.lookup(name, "background"), "#f7f2f4" if name.startswith("Page.") else "#fefdfd")
-                self.assertEqual(len(images), 7)  # normal, hover, press, disabled, three focused states
-                for image in images:
-                    self.assertTrue(self.root.tk.call(str(image), "transparency", "get", 0, 0))
-                    self.assertFalse(self.root.tk.call(str(image), "transparency", "get", image.width() // 2, image.height() // 2))
+                self.assertEqual(style.lookup(name, "background"), PAGE)
+        # Seven states per button palette, three entry states, one address surface.
+        self.assertEqual(len(self.window.control_images), 3 * 7 + 3 + 1)
+        for image in self.window.control_images:
+            self.assertTrue(self.root.tk.call(str(image), "transparency", "get", 0, 0))
+            self.assertFalse(self.root.tk.call(str(image), "transparency", "get", image.width() // 2, image.height() // 2))
         for scale in (1, 1.5, 2, 3):
-            surface = rounded_button_surface(scale, "#ea5098", "#ea5098", "#fefdfd")
+            surface = rounded_control_surface(scale, "#ea5098", "#ea5098", PAGE)
             self.assertEqual(surface.getpixel((0, 0))[3], 0)
             self.assertEqual(surface.getpixel((surface.width // 2, surface.height // 2)), (234, 80, 152, 255))
             alpha = surface.getchannel("A")
@@ -209,7 +209,7 @@ class MultipleRootWindowTests(unittest.TestCase):
         style = self.window.ttk.Style(self.root)
         for button in buttons:
             name = str(button.cget("style")) or "TButton"
-            self.assertEqual(style.layout(name)[0][0], self.window.button_surface_elements[name])
+            self.assertEqual(style.layout(name)[0][0], f"Gravelle{id(self.window)}.{name}.surface")
         buttons[0].invoke()
         self.assertFalse(dialog.winfo_exists())
 

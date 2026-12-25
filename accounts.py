@@ -74,6 +74,18 @@ def _ensure_hidden_libraries(connection):
         connection.execute(definition)
 
 
+def _ensure_reading_preferences(connection):
+    connection.execute("""CREATE TABLE IF NOT EXISTS reading_preferences (
+        user_id INTEGER NOT NULL, book_id TEXT NOT NULL REFERENCES books(id),
+        reading_mode TEXT, reading_direction TEXT,
+        cover_alone INTEGER, spread_offset INTEGER,
+        PRIMARY KEY(user_id,book_id))""")
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(reading_preferences)")}
+    for name in ("cover_alone", "spread_offset"):
+        if name not in columns:
+            connection.execute(f"ALTER TABLE reading_preferences ADD COLUMN {name} INTEGER")
+
+
 def migrate_accounts(database: Path):
     """Atomically convert released single-user records without changing IDs.
 
@@ -89,6 +101,7 @@ def migrate_accounts(database: Path):
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
                 _ensure_hidden_libraries(connection)
+                _ensure_reading_preferences(connection)
             return False
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -138,10 +151,7 @@ def migrate_accounts(database: Path):
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 library_id TEXT NOT NULL REFERENCES media_libraries(id) ON DELETE CASCADE,
                 PRIMARY KEY(user_id,library_id))""")
-            connection.execute("""CREATE TABLE reading_preferences (
-                user_id INTEGER NOT NULL, book_id TEXT NOT NULL REFERENCES books(id),
-                reading_mode TEXT, reading_direction TEXT,
-                PRIMARY KEY(user_id,book_id))""")
+            _ensure_reading_preferences(connection)
             _ensure_hidden_libraries(connection)
             connection.execute("ALTER TABLE models ADD COLUMN created_by INTEGER NOT NULL DEFAULT 1")
             connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('accounts_schema','1')")

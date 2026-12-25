@@ -238,6 +238,38 @@ class ModelDefaultsAndRemovalTests(unittest.TestCase):
         self.assertEqual([model["id"] for model in new_book["models"]], [recreated["id"]])
         self.assertEqual(self.detail(original_book["id"])["models"], [])
 
+    def test_batch_remove_preserves_unselected_models_and_sources_and_checks_usage_before_commit(self):
+        self.album(self.collection, "2026-07-01 作品")
+        default, linked, survivor, unused = (self.model(name)["id"] for name in ("默认", "关联", "保留", "空闲"))
+        library = self.create_library(default_author_id=default)
+        book = self.app.books(library["id"])["books"][0]
+        route = f"/api/books/{book['id']}"
+        self.assertEqual(self.app.request(route + "/metadata", {"model_ids": [linked, survivor]})[0], 200)
+        self.assertEqual(self.app.request(route + "/favorite", {"favorite": True})[0], 200)
+        by_id = {item["id"]: item for item in self.models()}
+        self.assertEqual(by_id[default]["book_count"], 0)
+        self.assertEqual([key for key in by_id if by_id[key]["unused"]], [unused])
+        original = source_snapshot(self.app.library)
+        endpoint = "/api/models/batch"
+        body = {"action": "remove", "ids": [default, linked, unused, linked], "expected_unused": [unused]}
+        self.assertEqual(self.app.request(endpoint, body, {"Cookie": ""})[0], 401)
+        self.assertEqual(self.app.request(endpoint, body, {"Origin": "https://example.invalid"})[0], 403)
+        for updates, code in (({"ids": [unused, "f" * 24]}, 404), ({"action": "edit"}, 400),
+                              ({"ids": [unused] * 501}, 400), ({"expected_unused": [survivor]}, 400),
+                              ({"expected_unused": [unused, default]}, 409)):
+            self.assertEqual(self.app.request(endpoint, {**body, **updates})[0], code)
+            self.assertEqual({item["id"] for item in self.models()}, set(by_id))
+            self.assertEqual(self.library(library["id"])["default_author_id"], default)
+        status, response, _ = self.app.request(endpoint, body)
+        self.assertEqual((status, response), (200, {"removed": [default, linked, unused]}))
+        self.assertFalse(self.library(library["id"])["default_author_id"])
+        self.rescan(library)
+        self.assertEqual([item["id"] for item in self.models()], [survivor])
+        current = self.detail(book["id"])
+        self.assertEqual([item["id"] for item in current["models"]], [survivor])
+        self.assertTrue(current["favorite"])
+        self.assertEqual(source_snapshot(self.app.library), original)
+
     def test_remove_requires_auth_and_matching_origin_and_rejects_missing_ids_atomically(self):
         self.album(self.collection, "2026-07-01 作品")
         selected = self.model("权限测试模特")

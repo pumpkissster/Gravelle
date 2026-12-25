@@ -338,7 +338,7 @@ class LibraryCoverTests(unittest.TestCase):
             return connection
         with patch.object(self.app, "connect", side_effect=traced):
             result = self.manager.metadata_many([self.library_id, self.library_id])
-        candidates = [sql for sql in statements if "SELECT b.id,b.signature" in sql]
+        candidates = [sql for sql in statements if "SELECT b.id," in sql and " AS signature," in sql]
         self.assertEqual(len(candidates), 1)
         self.assertIn("AND b.id IN (", candidates[0])
         self.assertEqual(set(re.findall(r"'[a-f0-9]{24}'", candidates[0])),

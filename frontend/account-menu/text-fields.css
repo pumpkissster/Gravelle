@@ -1,0 +1,83 @@
+/* Let the BoardUI group own the surface and the hover/focus ring. */
+.board-field-host {
+  width: 100%;
+  min-width: 0;
+  --color-background-tertiary-default: var(--board-input);
+  --color-text-primary: var(--ink);
+  --color-text-tertiary: var(--muted);
+  --color-border-button-hover: var(--board-border-hover, var(--line));
+  --color-border-button-active: var(--board-focus);
+  --color-input-disabled-text: var(--board-disabled-ink);
+}
+.board-field-host .board-field-shell {
+  min-height: var(--board-control-height);
+  cursor: text;
+}
+.board-field-host .board-field-shell:has(input:disabled, textarea:disabled) {
+  background: var(--board-disabled);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.board-field-host .board-field-shell:has(:user-invalid, [aria-invalid="true"]) {
+  --color-border-button-active: var(--text-danger);
+  --color-border-button-hover: var(--text-danger);
+  outline: 2px solid var(--text-danger);
+  outline-offset: -2px;
+}
+/* Neutralize the native control styles from the pre-existing dialog sheets. */
+:is(#app, #login-screen, .settings-dialog, .sharing-dialog, #share-gate, .reader)
+  .board-field-host .board-field-shell :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  @apply text-body-regular;
+  font-family: var(--sans);
+  color: var(--ink);
+  caret-color: var(--board-focus);
+}
+/* A jump field sits between the reader's own previous and next buttons. */
+.reader .page-number .board-field-host {
+  --board-input: var(--reader-bg);
+  --board-focus: var(--reader-accent);
+  --board-border-hover: var(--reader-muted);
+  --ink: var(--reader-text);
+  --board-control-height: 32px;
+  --text-danger: var(--reader-danger);
+  flex: none;
+  width: 54px;
+}
+.reader .page-number .board-field-shell {
+  padding: 4px;
+  border: 1px solid var(--reader-line);
+}
+:is(#reader, #share-reader) .page-number .board-field-host .board-field-shell input {
+  padding: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+@media (max-width: 480px) {
+  .reader .page-number .board-field-host { width: 42px; }
+  .reader .page-number .board-field-shell { padding-inline: 2px; }
+}
+:is(#app, #login-screen, .settings-dialog, .sharing-dialog, #share-gate)
+  .board-field-host .board-field-shell :is(input, textarea):disabled {
+  color: var(--board-disabled-ink);
+}
+:is(#app, #login-screen, .settings-dialog, .sharing-dialog, #share-gate)
+  .board-field-host .board-field-shell textarea:only-child {
+  min-height: 3lh;
+}
+:is(#app, #login-screen, .settings-dialog, .sharing-dialog, #share-gate)
+  .board-field-host .board-field-shell :is(input, textarea):autofill {
+  -webkit-text-fill-color: var(--ink);
+  -webkit-box-shadow: inset 0 0 0 1000px var(--board-input);
+}

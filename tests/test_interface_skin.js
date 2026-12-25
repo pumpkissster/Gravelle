@@ -6,6 +6,14 @@ const vm = require('node:vm');
 const Users = require('../static/user-management.js');
 
 const source = fs.readFileSync(require.resolve('../static/app.js'), 'utf8');
+test('the shared BoardUI checkbox sets both normal and hover gradient stops in the shipped theme', () => {
+  const css = fs.readFileSync(require.resolve('../static/account-menu.css'), 'utf8');
+  const host = [...css.matchAll(/\.board-toggle-host\s*\{([^}]+)\}/g)].map(match => match[1]).join(';');
+  assert.ok(host);
+  for (const stop of [400, 500, 600]) {
+    assert.match(host, new RegExp('--color-accent-' + stop + ':[^;]*var\\(--board-primary-'));
+  }
+});
 function section(start, end) {
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first, `Application section is available: ${start}`);
@@ -33,7 +41,8 @@ function fixture(initial = []) {
     selection: { busy: false }, librarySorts: new Map(), catalogPaging: {}, chapterPaging: {}, renderedLibraryData: '',
     messageState: {}, Messages: require('../static/message-center.js'),
     catalogSearch: { cancel() {} }, catalogLoader: { reset() {} }, catalogCards: { clear() {} }, catalogFlow: {},
-    sharingUI: null, networkSettingsUI: null, transcodingUI: null, imageSearchUI: null, cacheManagementUI: null,
+    metadataModelPicker: { clear() { get('#metadata-models').replaceChildren(); } },
+    sharingUI: null, networkSettingsUI: null, storageUI: null, transcodingUI: null, imageSearchUI: null, cacheManagementUI: null,
     libraryCoverRequest: 0, libraryCoverBusy: false, searchMode: 'text',
     readPrefs: () => ({ fit: 'height', theme: 'dark' }),
     cancelListRestoration() {}, stopCatalogFlow() {}, resetSelection() {}, resetMessages() {}, applySidebarPreferences() {},
@@ -52,6 +61,16 @@ function fixture(initial = []) {
   vm.runInContext(appearance, scope, { filename: 'app.js:interface-theme' });
   return { scope, root, meta, records, writes };
 }
+
+test('switching accounts clears the previous metadata model picker and selection', () => {
+  const { scope } = fixture();
+  scope.activateAccount({ id: 1, role: 'admin' });
+  scope.$('#metadata-models').replaceChildren('previous model');
+  scope.state.selectedModels.add('previous-id');
+  scope.activateAccount({ id: 2, role: 'user' });
+  assert.equal(scope.$('#metadata-models').children.length, 0);
+  assert.equal(scope.state.selectedModels.size, 0);
+});
 
 test('the initial page offers only Board, with a separate light and dark selector', () => {
   const html = fs.readFileSync(require.resolve('../static/index.html'), 'utf8');

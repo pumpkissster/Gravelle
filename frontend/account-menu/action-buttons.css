@@ -1,0 +1,61 @@
+/* BoardUI owns button states and motion. The surrounding screen supplies
+   the palette and touch target, including inside the separate guest reader. */
+.button.board-action {
+  --font-sans: var(--sans);
+  --color-text-primary: var(--ink);
+  --color-text-tertiary: var(--board-disabled-ink);
+  --color-background-primary-default: var(--board-raised);
+  --color-background-primary-hover: var(--board-hover);
+  --color-background-primary-active: color-mix(in srgb, var(--ink) 5%, var(--board-hover));
+  --color-background-primary-disabled: var(--board-disabled);
+  --color-border-button-default: var(--line);
+  --color-border-button-hover: var(--board-border-hover);
+  --color-border-button-active: var(--board-border-hover);
+  --color-border-focus-ring: var(--board-focus);
+  --tw-ring-offset-color: var(--surface);
+  --color-button-primary-disabled-foreground: var(--board-disabled-ink);
+  --color-foreground-disabled-danger: var(--board-disabled-ink);
+  --gradient-button-primary-disabled: linear-gradient(var(--board-disabled), var(--board-disabled));
+  --gradient-button-danger-disabled: var(--gradient-button-primary-disabled);
+  min-height: var(--board-control-height, 36px);
+  border-style: solid;
+  padding-inline: 12px;
+  gap: 8px;
+}
+.board-action[data-board-button="primary"] {
+  --color-text-white: var(--on-accent, white);
+  --gradient-button-primary-default: linear-gradient(180deg, var(--board-primary-top), var(--board-primary-bottom));
+  --gradient-button-primary-hover: linear-gradient(180deg, var(--board-primary-bottom), var(--accent-dark));
+  --gradient-button-primary-active: linear-gradient(180deg, var(--accent-dark), var(--board-primary-bottom));
+  border: 1px solid var(--board-primary-bottom);
+}
+.board-action[data-board-button="danger"] {
+  --color-text-white: var(--text-danger);
+  --danger-default: color-mix(in srgb, var(--text-danger) 7%, var(--surface));
+  --danger-hover: color-mix(in srgb, var(--text-danger) 13%, var(--surface));
+  --danger-active: color-mix(in srgb, var(--text-danger) 18%, var(--surface));
+  --gradient-button-danger-default: linear-gradient(var(--danger-default), var(--danger-default));
+  --gradient-button-danger-hover: linear-gradient(var(--danger-hover), var(--danger-hover));
+  --gradient-button-danger-active: linear-gradient(var(--danger-active), var(--danger-active));
+  border: 1px solid color-mix(in srgb, var(--text-danger) 35%, var(--line));
+}
+.button.board-action:is(:disabled, [aria-disabled="true"]) {
+  border-color: var(--line);
+  opacity: 1;
+}
+.reader .board-action {
+  --ink: var(--reader-text);
+  --line: var(--reader-line);
+  --surface: var(--reader-bg);
+  --board-raised: var(--reader-panel);
+  --board-hover: var(--reader-select-hover);
+  --board-border-hover: var(--reader-select-border-hover);
+  --board-disabled: var(--reader-panel);
+  --board-disabled-ink: var(--reader-muted);
+  --board-focus: var(--reader-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .button.board-action,
+  .button.board-action::before { transition: none; }
+  .button.board-action:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+}

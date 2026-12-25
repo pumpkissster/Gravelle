@@ -37,13 +37,15 @@
 .sharing-copy-panel .sharing-copy-button {
   min-height: 40px;
   padding: 8px 13px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
   font-size: 12px;
   white-space: nowrap;
 }
-.sharing-copy-panel .sharing-copy-button:hover {
+.sharing-copy-panel .sharing-copy-button:where(:not(.board-action)) {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.sharing-copy-panel .sharing-copy-button:where(:not(.board-action)):hover {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent-dark);

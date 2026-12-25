@@ -49,3 +49,52 @@ test('today uses the browser’s local calendar day', () => {
   assert.equal(today(new Date(2026, 10, 11, 0, 1)), '2026-11-11');
   assert.equal(today(new Date(NaN)), null);
 });
+
+test('BoardUI release field validates typing and resets both values and errors between books', () => {
+  const handlers = {};
+  const input = {
+    id: 'release-date-text', value: '',
+    addEventListener(type, listener) { handlers[type] = listener; },
+    setCustomValidity(message) { this.error = message; },
+    setAttribute(name, value) { this[name] = value; },
+    removeAttribute(name) { delete this[name]; },
+  };
+  const trigger = {};
+  const field = { querySelector: selector => selector === 'input' ? input : trigger };
+  const native = { value: '2024-02-29', labels: [{}], closest: () => ({ querySelector: () => field }) };
+  let calendar;
+  const window = {
+    GravelleReleaseDateModel: { isISODate, today },
+    GravelleBoardControls: {
+      mountTextField: source => source,
+      mountDatePicker(button, options) {
+        assert.equal(button, trigger);
+        calendar = options;
+        return { close() {} };
+      },
+    },
+  };
+  const source = require('node:fs').readFileSync(require.resolve('../static/release-date-picker.js'), 'utf8');
+  require('node:vm').runInNewContext(source, { window });
+  const picker = window.GravelleReleaseDatePicker.enhance(native);
+  picker.sync();
+  assert.equal(input.value, '2024-02-29');
+  assert.equal(native.labels[0].htmlFor, input.id);
+  input.value = '2025-02-29'; handlers.input();
+  assert.ok(input.error);
+  assert.equal(input['aria-invalid'], 'true');
+  assert.equal(calendar.getValue(), '2024-02-29');
+  native.value = ''; picker.sync();
+  assert.equal(input.value, '');
+  assert.equal(input.error, '');
+  assert.equal(input['aria-invalid'], undefined);
+  assert.equal(calendar.canClear(), false);
+  calendar.onSelect('2026-12-23');
+  assert.equal(native.value, '2026-12-23');
+  assert.equal(input.value, native.value);
+  assert.equal(calendar.canClear(), true);
+  calendar.onSelect('');
+  assert.equal(native.value, '');
+  input.value = '2000-02-29'; handlers.input();
+  assert.equal(calendar.getValue(), '2000-02-29');
+});

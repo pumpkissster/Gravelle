@@ -117,6 +117,7 @@ class IncrementalScanTests(unittest.TestCase):
         self.assertEqual(len(self.app.libraries(include_covers=False)["libraries"][0]["errors"]), 1)
 
     def test_case_only_rename_has_the_same_catalogue_as_full_scan(self):
+        book_id = self.catalogue()[0][0]
         source = self.left / "existing"
         temporary = source.with_name("temporary")
         renamed = source.with_name("EXISTING")
@@ -125,8 +126,111 @@ class IncrementalScanTests(unittest.TestCase):
         self.scan(ScanTarget(str(self.left), source.name, "tree"), ScanTarget(str(self.left), renamed.name, "tree"))
         partial = self.catalogue()
         self.assertEqual([row[2] for row in partial], ["EXISTING", "existing"])
+        self.assertEqual(partial[0][0], book_id)
         self.scan()
         self.assertEqual(partial, self.catalogue())
+
+        renamed.rename(temporary)
+        temporary.rename(source)
+        self.scan(ScanTarget(str(self.left), source.name, "tree"))
+        self.assertEqual([(row[0], row[2]) for row in self.catalogue() if row[1] == str(self.left)],
+                         [(book_id, source.name)])
+
+    def test_renamed_photo_keeps_edits_and_old_name_can_be_reused(self):
+        book_id = self.catalogue()[0][0]
+        self.app.save_book_metadata(book_id, {"title": "Edited album", "release_date": "2025-07-08"})
+        self.app.set_favorite(book_id, {"favorite": True})
+        original = self.left / "existing"
+        renamed = original.rename(self.left / "renamed")
+        self.scan(ScanTarget(str(self.left), original.name, "tree"),
+                  ScanTarget(str(self.left), renamed.name, "tree"))
+        album = self.app.book(book_id)
+        self.assertEqual((album["path"], album["title"], album["release_date"]),
+                         ("renamed", "Edited album", "2025-07-08"))
+        self.assertTrue(album["favorite"])
+        self.assertEqual(self.app.image(book_id, 0)[0], (renamed / "001.png").read_bytes())
+
+        self.image(original / "001.png", "blue")
+        self.scan(ScanTarget(str(self.left), original.name, "tree"))
+        self.scan()
+        replacement = self.app.book(self.catalogue()[0][0])
+        self.assertNotEqual(replacement["id"], book_id)
+        self.assertFalse(replacement["favorite"])
+        self.assertEqual(self.app.book(book_id)["title"], "Edited album")
+
+    def magazine(self):
+        root = self.media / "magazines"
+        root.mkdir()
+        path = root / "issue.cbz"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.write(self.left / "existing" / "001.png", "inside/001.png")
+        self.id = self.app.save_library({"name": "Issues", "media_type": "magazine",
+                                         "path": str(root)})["library"]["id"]
+        self.wait_until(lambda: not self.app.scanning)
+        book_id = self.catalogue()[0][0]
+        self.app.save_book_metadata(book_id, {"magazine_info": "【简介】\n本期介绍\n【目录】\n专题",
+                                              "title": "Edited issue"})
+        return path, self.app.book(book_id)
+
+    def test_magazine_rename_repack_and_append_keep_metadata(self):
+        original, before = self.magazine()
+        renamed = original.rename(original.with_name("edited.zip"))
+        self.scan()
+        self.assertEqual(self.app.book(before["id"])["magazine_info"], before["magazine_info"])
+        with zipfile.ZipFile(renamed, "a") as archive:
+            archive.write(self.right / "existing" / "001.png", "inside/002.png")
+        self.scan(ScanTarget(str(renamed.parent), renamed.name, "file"))
+        updated = self.app.book(before["id"])
+        self.assertEqual(updated["page_count"], 2)
+        self.assertEqual(updated["magazine_info"], before["magazine_info"])
+
+        # The old path disappears in one batch. A later event reports a
+        # repacked copy at a new path, including an extra page at the front.
+        renamed.unlink()
+        self.scan(ScanTarget(str(renamed.parent), renamed.name, "file"))
+        new_path = renamed.with_name("updated.cbz")
+        with zipfile.ZipFile(new_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for page in range(3):
+                archive.write(self.left / "existing" / "001.png", f"inside/{page:03d}.png")
+        self.scan(ScanTarget(str(new_path.parent), new_path.name, "file"))
+        self.scan()
+        updated = self.app.book(before["id"])
+        self.assertEqual((updated["path"], updated["page_count"]), (new_path.name, 3))
+        for key in ("magazine_info", "title", "added_at"):
+            self.assertEqual(updated[key], before[key])
+
+    def test_copy_or_ambiguous_rename_does_not_take_magazine_metadata(self):
+        original, before = self.magazine()
+        other = original.with_name("copy.cbz")
+        shutil.copy2(original, other)
+        self.scan()
+        copy = self.app.book(next(row[0] for row in self.catalogue() if row[2] == other.name))
+        self.assertEqual(copy["magazine_info"], "")
+        self.assertEqual(self.app.book(before["id"])["magazine_info"], before["magazine_info"])
+        original.rename(original.with_name("a.cbz"))
+        other.rename(other.with_name("b.cbz"))
+        self.scan()
+        self.assertEqual(len(self.catalogue()), 2)
+        self.assertTrue(all(not self.app.book(row[0])["magazine_info"] for row in self.catalogue()))
+
+    def test_destination_only_notification_keeps_the_original_magazine(self):
+        original, before = self.magazine()
+        renamed = original.rename(original.with_name("new name.cbz"))
+        self.scan(ScanTarget(str(renamed.parent), renamed.name, "file"))
+        self.assertEqual([(row[0], row[2]) for row in self.catalogue()], [(before["id"], renamed.name)])
+        self.scan(ScanTarget(str(original.parent), original.name, "file"))
+        self.assertEqual(self.app.book(before["id"])["magazine_info"], before["magazine_info"])
+
+    def test_matching_page_names_alone_do_not_transfer_an_issue(self):
+        original, before = self.magazine()
+        original.unlink()
+        self.image(self.base / "different.png", "yellow")
+        with zipfile.ZipFile(original.with_name("another.cbz"), "w") as archive:
+            archive.write(self.base / "different.png", "inside/001.png")
+        self.scan()
+        replacement = self.app.book(self.catalogue()[0][0])
+        self.assertNotEqual(replacement["id"], before["id"])
+        self.assertEqual(replacement["magazine_info"], "")
 
     @unittest.skipUnless(importlib.util.find_spec("watchdog"), "watchdog is not installed")
     def test_native_events_are_coalesced_and_live_configuration_can_disable_them(self):

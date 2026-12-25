@@ -37,6 +37,51 @@ test('account saves validate new passwords and never submit an empty password to
   assert.equal(Users.payload({ ...values, password: 'password123', password_confirm: 'password123' }, { creating: true }).password, 'password123');
 });
 
+test('managed resets require confirmation and keep account access separate from personal visibility', () => {
+  const values = { password: 'abcdefgh', password_confirm: 'abcdefgh' };
+  assert.throws(() => Users.managedPassword({}, true), error => error.field === 'password');
+  assert.throws(() => Users.managedPassword({ ...values, password_confirm: '' }, true), error => error.field === 'password-confirm');
+  const password = Users.managedPassword(values, true);
+  const libraries = [{ id: 'photo', visible: false }, { id: 'magazine', visible: true }];
+  const draft = { username: 'child', password, password_confirm: password, library_ids: ['photo'] };
+  assert.deepEqual(Users.payload(draft, { libraries }), { username: 'child', enabled: true, password, library_ids: ['photo'] });
+});
+
+const selectionTools = () => import('../frontend/account-menu/components/application/team-settings/library-selection.mjs');
+
+test('library picker combines name and type filters and matches full-width names', async () => {
+  const { filterLibraries } = await selectionTools();
+  const libraries = [
+    { id: 1, media_type: 'photo', name: '春日 ＴＯＫＹＯ' },
+    { id: 2, media_type: 'magazine', name: 'Tokyo 城市画报' },
+    { id: 3, media_type: 'photo', name: '海边日记' },
+  ];
+  assert.deepEqual(filterLibraries(libraries, 'all', '  '), libraries);
+  assert.deepEqual(filterLibraries(libraries, 'all', ' tokyo '), libraries.slice(0, 2));
+  assert.deepEqual(filterLibraries(libraries, 'photo', 'Tokyo'), [libraries[0]]);
+  assert.deepEqual(filterLibraries(libraries, 'magazine', '画报'), [libraries[1]]);
+  assert.deepEqual(filterLibraries(libraries, 'magazine', '海边'), []);
+});
+
+test('filtered bulk actions preserve hidden rows and the last confirmed set in both account editors', async () => {
+  const { filterLibraries, updateSelection } = await selectionTools();
+  const libraries = [
+    { id: 'a', media_type: 'photo', name: '旅行写真' },
+    { id: 'b', media_type: 'photo', name: '四季写真' },
+    { id: 'c', media_type: 'magazine', name: '旅行画报' },
+  ];
+  const original = new Set(['b', 'c']);
+  const show = updateSelection(original, filterLibraries(libraries, 'photo', '旅行'), true);
+  assert.deepEqual(show, new Set(['a', 'b', 'c']));
+  const hide = updateSelection(show, filterLibraries(libraries, 'all', '旅行'), false);
+  assert.deepEqual(hide, new Set(['b']));
+  assert.deepEqual(original, new Set(['b', 'c']));
+  assert.deepEqual(Users.visibilityPayload([...hide], libraries), { visible_library_ids: ['b'] });
+  assert.deepEqual(Users.payload({ username: 'reader', library_ids: [...hide] }, { libraries }).library_ids, ['b']);
+  assert.deepEqual(updateSelection(hide, [], false), hide);
+  assert.deepEqual(updateSelection(hide, libraries, false), new Set());
+});
+
 test('personal library visibility permits hiding everything and never submits unauthorized library ids', () => {
   const authorized = [{ id: 4, visible: true }, { id: 7, visible: false }];
   assert.deepEqual(Users.visibilityPayload([], authorized), { visible_library_ids: [] });
@@ -45,7 +90,7 @@ test('personal library visibility permits hiding everything and never submits un
   assert.deepEqual(Users.visibilityPayload(['4']), { visible_library_ids: [] });
 });
 
-test('child account validation identifies the basic-tab field to reveal when submitting permissions', () => {
+test('child account validation identifies the field to focus when submitting permissions', () => {
   const cases = [
     [{ username: '' }, {}, 'username'],
     [{ username: 'reader' }, { creating: true }, 'password'],
@@ -121,7 +166,7 @@ test('reader recovers the stored direction when a hidden library is absent from 
   assert.equal(Users.readingDirection({ reading_mode: 'webtoon', reading_direction: 'ttb' }, { reading_direction: 'rtl' }), 'rtl');
 });
 
-test('personal profile validation ignores empty password fields and returns focusable fields for hidden-tab errors', () => {
+test('personal profile validation ignores empty password fields and identifies fields with errors', () => {
   assert.deepEqual(Users.profilePayload({ username: '  reader  ' }), { username: 'reader' });
   assert.deepEqual(Users.profilePayload({ username: 'reader' }, { avatar_reset: true }), { username: 'reader', avatar_reset: true });
   const cases = [
@@ -133,6 +178,17 @@ test('personal profile validation ignores empty password fields and returns focu
   ];
   for (const [values, field] of cases) assert.throws(() => Users.profilePayload(values), error => error.field === field);
   assert.deepEqual(Users.profilePayload({ username: 'reader', password: 'new-password', current_password: 'old-password', password_confirm: 'new-password' }), { username: 'reader', password: 'new-password', current_password: 'old-password' });
+});
+
+test('password-only changes exclude profile drafts, confirmation and library selections', () => {
+  const draft = { username: '', avatar_reset: true, visible_library_ids: ['a'], current_password: 'current' };
+  for (const password of ['abcdefgh', 'a'.repeat(256)]) {
+    assert.deepEqual(Users.passwordPayload({ ...draft, password, password_confirm: password }),
+      { current_password: 'current', password });
+  }
+  for (const password of ['', 'short', 'a'.repeat(257)]) {
+    assert.throws(() => Users.passwordPayload({ ...draft, password, password_confirm: password }), error => error.field === 'password');
+  }
 });
 
 test('combined profile saving preserves committed profile state if library visibility fails and permits a visibility-only retry', async () => {

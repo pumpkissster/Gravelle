@@ -10,9 +10,11 @@
   <link rel="icon" href="/gravelle-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/share-reader.css">
+  <link rel="stylesheet" href="/share-field.css">
   <script defer src="/vendor/noble-gcm.js"></script>
   <script defer src="/share-crypto.js"></script>
   <script defer src="/reader-model.js"></script>
+  <script defer src="/share-field.js"></script>
   <script defer src="/share-reader.js"></script>
 </head>
 <body>
@@ -34,9 +36,9 @@
         <label class="share-password-label" for="share-password">访问密码</label>
         <input id="share-password" type="password" maxlength="64" autocomplete="off" required>
         <p id="share-password-error" class="share-password-error" role="alert" hidden></p>
-        <button id="share-unlock" type="submit" class="share-primary">进入阅读</button>
+        <button id="share-unlock" type="submit" class="button button-primary share-primary">进入阅读</button>
       </form>
-      <button id="share-gate-retry" type="button" class="share-secondary" hidden>重试</button>
+      <button id="share-gate-retry" type="button" class="button button-secondary share-secondary" hidden>重试</button>
     </section>
   </main>
   <section id="share-reader" class="reader share-reader" aria-label="分享阅读器" data-theme="dark" data-mode="single" data-fit="height" data-direction="ltr" data-controls="visible" hidden>
@@ -58,7 +60,7 @@
             <button id="share-tap-next" class="tap-zone tap-right" type="button" aria-label="下一页" tabindex="-1"></button>
           </div>
           <div id="share-scroll-view" class="scroll-view" hidden></div>
-          <div id="share-page-message" class="page-loading share-page-message" role="status" aria-live="polite"><span id="share-page-message-text"></span><button id="share-page-retry" type="button" class="button button-secondary" hidden>重试本页</button></div>
+          <div id="share-page-message" class="page-loading share-page-message" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="share-page-message-text"></span><button id="share-page-retry" type="button" class="button button-secondary" hidden>重试本页</button></div>
         </div>
       </div>
       <footer class="reader-footer">
@@ -75,8 +77,8 @@
           <button id="share-help" class="icon-button" type="button" aria-label="查看阅读快捷键" title="阅读帮助" aria-expanded="false" aria-controls="share-help-panel"><svg aria-hidden="true"><use href="#i-help"/></svg></button>
         </div>
         <section id="share-menu" class="reader-menu" aria-label="双页设置" hidden>
-          <label><input id="share-cover-alone" type="checkbox" checked> 封面单独显示</label>
-          <label><input id="share-spread-offset" type="checkbox"> 跨页配对校正</label>
+          <label>封面单独显示<input id="share-cover-alone" type="checkbox" role="switch" checked></label>
+          <label>跨页配对校正<input id="share-spread-offset" type="checkbox" role="switch" checked></label>
           <small>双页在窄屏下自动显示为单页。</small>
         </section>
       </footer>

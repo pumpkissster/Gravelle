@@ -33,6 +33,12 @@ from desktop.core import (LauncherConfig, LauncherError, SingleInstanceLock, che
 from desktop.runtime import ServerController, reset_security_entry_cli, resource_root, serve
 
 APP_MUTEX = r"Local\GravelleLauncher-6589345A87B047CE942471F892240DF7"
+PAGE = "#ffffff"
+TEXT = "#242424"
+MUTED = "#626262"
+LINE = "#e7e7e7"
+SUBTLE = "#f5f5f5"
+ACCENT = "#cf407b"
 
 
 def launcher_version() -> str:
@@ -43,7 +49,7 @@ def launcher_version() -> str:
     return VERSION
 
 
-def rounded_button_surface(scale: float, fill: str, border: str, focus: str | None = None):
+def rounded_control_surface(scale: float, fill: str, border: str, focus: str | None = None):
     """Draw a small antialiased surface for ttk's stretchable image element."""
     from PIL import Image, ImageDraw
     px = lambda value: max(1, round(value * scale))
@@ -189,54 +195,54 @@ class LauncherWindow:
             display_scale = 1.0
         metrics = launcher_window_metrics(root.winfo_screenwidth(), root.winfo_screenheight(), display_scale)
         self.ui_scale = metrics["scale"]
+        self.initial_width = metrics["width"]
         root.geometry(f"{metrics['width']}x{metrics['height']}")
         root.minsize(metrics["min_width"], metrics["min_height"])
-        root.configure(background="#f7f2f4")
+        root.configure(background=PAGE)
         root.protocol("WM_DELETE_WINDOW", self.request_exit)
         self._build()
+
+    def show(self):
+        root = self.root
+        root.deiconify()
         root.after(100, self._poll)
-        self._worker("update", self._check_update)
+        root.after_idle(self._worker, "update", self._check_update)
 
     def _build(self):
         tk = self.tk
         ttk = self.ttk
         px = lambda value: max(1, round(value * self.ui_scale))
-        background, white = "#f7f2f4", "#fefdfd"
-        foreground, muted, accent = "#2c2b2b", "#786e74", "#ea5098"
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("TFrame", background=background)
-        style.configure("Card.TFrame", background=white)
-        style.configure("TLabel", background=background, foreground=foreground, font=("Microsoft YaHei UI", 10))
-        style.configure("Card.TLabel", background=white)
-        style.configure("Field.TLabel", background=white, font=("Microsoft YaHei UI", 10, "bold"))
-        style.configure("Muted.TLabel", foreground=muted, font=("Microsoft YaHei UI", 9))
-        style.configure("CardMuted.TLabel", background=white, foreground=muted, font=("Microsoft YaHei UI", 9))
-        style.configure("Address.TLabel", background="#f6edf2", foreground=foreground,
-                        font=("Microsoft YaHei UI", 10), padding=(px(14), px(12)))
-        style.configure("BrandFallback.TLabel", foreground=accent, font=("Georgia", 28))
-        self._configure_button_styles(style)
-        style.configure("TCheckbutton", background=white, foreground=foreground,
-                        font=("Microsoft YaHei UI", 10), padding=(px(4), px(8)))
-        style.map("TCheckbutton", background=[("active", white)], foreground=[("disabled", "#b7aab3")])
-        style.configure("TEntry", padding=(px(12), px(10)), fieldbackground="#fcf9fb",
-                        foreground=foreground, bordercolor="#dbced5", lightcolor="#fcf9fb",
-                        darkcolor="#fcf9fb", insertcolor=accent, font=("Microsoft YaHei UI", 10))
-        style.map("TEntry", bordercolor=[("focus", accent), ("disabled", "#eee7ec")],
-                  fieldbackground=[("disabled", "#f8f4f7")], foreground=[("disabled", "#9d8e99")])
-        style.configure("Brand.Vertical.TScrollbar", background="#e6d5df", troughcolor=background,
-                        bordercolor=background, arrowcolor=muted, lightcolor="#e6d5df", darkcolor="#e6d5df",
-                        arrowsize=px(12), gripcount=0)
+        style.configure("TFrame", background=PAGE)
+        style.configure("TLabel", background=PAGE, foreground=TEXT, font=("Microsoft YaHei UI", 10))
+        style.configure("Field.TLabel", font=("Microsoft YaHei UI", 11, "bold"))
+        style.configure("Muted.TLabel", foreground=MUTED, font=("Microsoft YaHei UI", 9))
+        style.configure("Address.TLabel", font=("Segoe UI", 10), padding=(px(12), px(9)))
+        style.configure("BrandFallback.TLabel", foreground=ACCENT, font=("Georgia", 24))
+        self._configure_control_styles(style)
+        style.configure("TCheckbutton", background=PAGE, foreground=TEXT, indicatorbackground=PAGE,
+                        indicatorforeground=TEXT, upperbordercolor="#8a8a8a", lowerbordercolor="#8a8a8a",
+                        indicatorsize=px(14), indicatormargin=(0, 0, px(6), 0),
+                        focuscolor="#888888", font=("Microsoft YaHei UI", 10), padding=(0, px(3)))
+        style.map("TCheckbutton", background=[("active", PAGE)], foreground=[("disabled", "#858585")],
+                  indicatorbackground=[("pressed", SUBTLE), ("selected", SUBTLE)])
+        style.layout("Launcher.Vertical.TScrollbar", [
+            ("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+                ("Vertical.Scrollbar.thumb", {"sticky": "nsew"})]})])
+        style.configure("Launcher.Vertical.TScrollbar", background="#dcdcdc", troughcolor=PAGE,
+                        bordercolor=PAGE, lightcolor="#dcdcdc", darkcolor="#dcdcdc",
+                        arrowsize=px(8), gripcount=0)
 
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(1, weight=1)
-        header = self.header = ttk.Frame(self.root, padding=(px(28), px(20), px(28), px(16)))
+        header = self.header = ttk.Frame(self.root, padding=(px(28), px(14), px(28), 0))
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
         try:
             from PIL import Image, ImageTk
             with Image.open(resource_root() / "desktop" / "assets" / "gravelle-wordmark.png") as image:
-                logo_width = px(174)
+                logo_width = px(144)
                 logo_height = round(image.height * logo_width / image.width)
                 self.wordmark_image = ImageTk.PhotoImage(image.resize((logo_width, logo_height), Image.Resampling.LANCZOS))
             ttk.Label(header, image=self.wordmark_image).grid(row=0, column=0, sticky="w")
@@ -246,117 +252,112 @@ class LauncherWindow:
         version_actions.grid(row=0, column=1, sticky="e", padx=(px(18), 0))
         self.version_label = ttk.Label(version_actions, text=f"v{self.version}", style="Muted.TLabel")
         self.version_label.grid(row=0, column=0, sticky="e")
-        self.update_button = ttk.Button(version_actions, text="检查更新", style="Page.Compact.TButton", command=self.update_action)
+        self.update_button = ttk.Button(version_actions, text="检查更新", style="Compact.TButton", command=self.update_action)
         self.update_button.grid(row=0, column=1, sticky="e", padx=(px(12), 0))
         self.update_label = ttk.Label(header, textvariable=self.update_status, style="Muted.TLabel",
                                       wraplength=px(600), justify="left")
-        self.update_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(px(8), 0))
-        header.bind("<Configure>", lambda event: self.update_label.configure(wraplength=max(px(100), event.width - px(56))))
+        self.update_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, px(12)))
+        tk.Frame(header, background=LINE, height=px(1)).grid(row=2, column=0, columnspan=2, sticky="ew")
+        header.bind("<Configure>", lambda event: self._wrap_labels((self.update_label, max(px(100), event.width - px(56)))))
 
         body = ttk.Frame(self.root, padding=(px(28), 0, px(16), 0))
         body.grid(row=1, column=0, sticky="nsew")
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
-        self.body_canvas = tk.Canvas(body, background=background, highlightthickness=0, borderwidth=0,
-                                     height=px(300), yscrollincrement=px(24))
+        self.body_canvas = tk.Canvas(body, background=PAGE, highlightthickness=0, borderwidth=0,
+                                     height=px(300), yscrollincrement=1)
         self.body_canvas.grid(row=0, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(body, orient="vertical", style="Brand.Vertical.TScrollbar", command=self.body_canvas.yview)
-        scrollbar.grid(row=0, column=1, sticky="ns", padx=(px(6), 0))
-        self.body_canvas.configure(yscrollcommand=scrollbar.set)
-        self.body_content = ttk.Frame(self.body_canvas)
-        body_window = self.body_canvas.create_window(0, 0, anchor="nw", window=self.body_content)
+        self._attach_scrollbar(body, self.body_canvas)
+        self.body_content = ttk.Frame(self.body_canvas, padding=(0, px(14), 0, px(16)))
+        initial_body_width = max(px(100), self.initial_width - px(28) - px(16) - px(14))
+        body_window = self.body_canvas.create_window(
+            0, 0, anchor="nw", window=self.body_content, width=initial_body_width)
         self.body_content.columnconfigure(0, weight=1)
-        self.body_content.bind("<Configure>", lambda event: self.body_canvas.configure(scrollregion=self.body_canvas.bbox("all")))
+        self._track_scroll_region(self.body_canvas, self.body_content)
 
-        def rounded_card(parent, row):
-            canvas = tk.Canvas(parent, background=background, highlightthickness=0, borderwidth=0, height=1)
-            canvas.grid(row=row, column=0, sticky="ew", pady=(0, px(16)))
-            content = ttk.Frame(canvas, style="Card.TFrame")
-            inset = px(22)
-            window = canvas.create_window(inset, inset, anchor="nw", window=content)
-            def redraw(event=None):
-                width = max(1, canvas.winfo_width())
-                height = max(1, content.winfo_reqheight() + inset * 2 + px(2))
-                canvas.configure(height=height)
-                canvas.itemconfigure(window, width=max(1, width - inset * 2))
-                canvas.delete("surface")
-                radius = px(16)
-                right, bottom = width - px(2), height - px(3)
-                points = [radius, 1, right-radius, 1, right, 1, right, radius,
-                          right, bottom-radius, right, bottom, right-radius, bottom,
-                          radius, bottom, 1, bottom, 1, bottom-radius, 1, radius, 1, 1]
-                canvas.create_polygon(points, smooth=True, splinesteps=24, fill=white,
-                                      outline="#e1d6dd", width=1, tags="surface")
-                canvas.tag_lower("surface")
-            canvas.bind("<Configure>", redraw)
-            content.bind("<Configure>", redraw)
-            return content
-
-        configuration = rounded_card(self.body_content, 0)
-        configuration.columnconfigure(0, weight=1)
-        ttk.Label(configuration, text="写真根文件夹", style="Field.TLabel").grid(row=0, column=0, sticky="w", pady=(0, px(10)))
-        self.add_folder_button = ttk.Button(configuration, text="＋ 添加文件夹", style="Compact.TButton", command=self.add_folder)
-        self.add_folder_button.grid(row=0, column=1, sticky="e", padx=(px(12), 0), pady=(0, px(10)))
-        self.folder_list = ttk.Frame(configuration, style="Card.TFrame")
-        self.folder_list.grid(row=1, column=0, columnspan=2, sticky="ew")
+        folders = ttk.Frame(self.body_content)
+        folders.grid(row=0, column=0, sticky="ew")
+        folders.columnconfigure(0, weight=1)
+        ttk.Label(folders, text="写真根文件夹", style="Field.TLabel").grid(row=0, column=0, sticky="w")
+        self.add_folder_button = ttk.Button(folders, text="＋ 添加文件夹", style="Compact.TButton", command=self.add_folder)
+        self.add_folder_button.grid(row=0, column=1, sticky="e", padx=(px(12), 0))
+        self.folder_list = ttk.Frame(folders)
+        self.folder_list.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(px(8), 0))
         self.folder_list.columnconfigure(0, weight=1)
         self._render_folders()
-        network = ttk.Frame(configuration, style="Card.TFrame")
-        network.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(22), px(18)))
-        ttk.Label(network, text="端口", style="Field.TLabel").grid(row=0, column=0, sticky="w")
-        self.port_entry = ttk.Entry(network, textvariable=self.port, width=8, font=("Microsoft YaHei UI", 10))
-        self.port_entry.grid(row=0, column=1, padx=(px(12), px(24)))
-        self.lan_check = ttk.Checkbutton(network, text="允许局域网访问", variable=self.lan)
-        self.lan_check.grid(row=0, column=2, sticky="w")
-        ttk.Label(network, text="分享端口", style="Field.TLabel").grid(row=1, column=0, sticky="w", pady=(px(12), 0))
-        self.share_port_entry = ttk.Entry(network, textvariable=self.share_port, width=8, font=("Microsoft YaHei UI", 10))
-        self.share_port_entry.grid(row=1, column=1, padx=(px(12), px(24)), pady=(px(12), 0))
-        ttk.Label(network, text="HTTPS 端口", style="Field.TLabel").grid(row=2, column=0, sticky="w", pady=(px(12), 0))
-        self.https_port_entry = ttk.Entry(network, textvariable=self.https_port, width=8, font=("Microsoft YaHei UI", 10))
-        self.https_port_entry.grid(row=2, column=1, padx=(px(12), px(24)), pady=(px(12), 0))
-        ttk.Label(network, text="在网页网络设置中开启 HTTPS 或独立分享端口", style="CardMuted.TLabel").grid(
-            row=3, column=0, columnspan=3, sticky="w", pady=(px(10), 0))
-        self.diagnose_button = ttk.Button(configuration, text="检查目录与网络", command=self.diagnose)
-        self.diagnose_button.grid(row=3, column=0, columnspan=2, sticky="ew")
+        tk.Frame(self.body_content, background=LINE, height=px(1)).grid(row=1, column=0, sticky="ew", pady=px(14))
+        network = ttk.Frame(self.body_content)
+        network.grid(row=2, column=0, sticky="ew")
+        network.columnconfigure(0, weight=1)
+        ttk.Label(network, text="访问设置", style="Field.TLabel").grid(row=0, column=0, sticky="w")
+        self.diagnose_button = ttk.Button(network, text="检查目录与网络", style="Compact.TButton", command=self.diagnose)
+        self.diagnose_button.grid(row=0, column=1, sticky="e")
+        ports = ttk.Frame(network)
+        ports.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(px(8), 0))
 
-        status_card = rounded_card(self.body_content, 1)
-        status_card.columnconfigure(1, weight=1)
+        def port_field(column, label, value):
+            ports.columnconfigure(column, weight=1, uniform="ports")
+            field = ttk.Frame(ports)
+            field.grid(row=0, column=column, sticky="ew", padx=(0, px(12) if column < 2 else 0))
+            field.columnconfigure(0, weight=1)
+            ttk.Label(field, text=label).grid(row=0, column=0, sticky="w", pady=(0, px(5)))
+            entry = ttk.Entry(field, textvariable=value, width=8, font=("Segoe UI", 10))
+            entry.grid(row=1, column=0, sticky="ew")
+            return entry
+
+        self.port_entry = port_field(0, "服务端口", self.port)
+        self.share_port_entry = port_field(1, "分享端口", self.share_port)
+        self.https_port_entry = port_field(2, "HTTPS 端口", self.https_port)
+        self.lan_check = ttk.Checkbutton(network, text="允许局域网访问", variable=self.lan)
+        self.lan_check.grid(row=2, column=0, columnspan=2, sticky="w", pady=(px(8), 0))
+        self.network_hint = ttk.Label(network, text="在网页网络设置中开启 HTTPS 或独立分享端口。",
+                                      style="Muted.TLabel", justify="left")
+        self.network_hint.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(px(3), 0))
+
+        tk.Frame(self.body_content, background=LINE, height=px(1)).grid(row=3, column=0, sticky="ew", pady=px(14))
+        status_card = ttk.Frame(self.body_content)
+        status_card.grid(row=4, column=0, sticky="ew")
+        status_card.columnconfigure(0, weight=1)
         ttk.Label(status_card, text="服务与数据", style="Field.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, px(14)))
-        self.status_dot = tk.Canvas(status_card, width=px(10), height=px(10), background=white, highlightthickness=0)
-        self.status_dot.create_oval(1, 1, px(8), px(8), fill=accent, outline="")
-        self.status_dot.grid(row=1, column=0, sticky="nw", padx=(0, px(10)), pady=(px(6), 0))
-        self.status_label = ttk.Label(status_card, textvariable=self.status, style="Card.TLabel", wraplength=px(500), justify="left")
-        self.status_label.grid(row=1, column=1, sticky="ew")
+            row=0, column=0, sticky="w", pady=(0, px(8)))
+        ttk.Label(status_card, text="访问地址").grid(row=1, column=0, sticky="w", pady=(0, px(5)))
         self.address_label = ttk.Label(status_card, textvariable=self.addresses, style="Address.TLabel", wraplength=px(500), justify="left")
-        self.address_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(16), px(14)))
+        self.address_label.grid(row=2, column=0, sticky="ew", pady=(0, px(8)))
         self.storage_label = ttk.Label(status_card, text="账户、封面与阅读记录保存在当前用户的资料目录。",
-                                       style="CardMuted.TLabel", wraplength=px(500), justify="left")
-        self.storage_label.grid(row=3, column=0, columnspan=2, sticky="ew")
-        self.reset_password_button = ttk.Button(status_card, text="重置管理员密码", style="Outline.TButton", command=self.reset_password)
-        self.reset_password_button.grid(row=4, column=0, columnspan=2, sticky="w", pady=(px(16), 0))
-        self.reset_entry_button = ttk.Button(status_card, text="关闭安全入口", style="Outline.TButton", command=self.reset_security_entry)
-        self.reset_entry_button.grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
+                                       style="Muted.TLabel", wraplength=px(500), justify="left")
+        self.storage_label.grid(row=3, column=0, sticky="ew")
+        recovery = ttk.Frame(status_card)
+        recovery.grid(row=4, column=0, sticky="w", pady=(px(10), 0))
+        self.reset_password_button = ttk.Button(recovery, text="重置管理员密码", style="Compact.TButton", command=self.reset_password)
+        self.reset_password_button.grid(row=0, column=0, padx=(0, px(8)))
+        self.reset_entry_button = ttk.Button(recovery, text="关闭安全入口", style="Compact.TButton", command=self.reset_security_entry)
+        self.reset_entry_button.grid(row=0, column=1)
+
+        def wrap_body(width):
+            wrap = max(px(100), width)
+            self._wrap_labels((self.address_label, wrap - px(24)),
+                              (self.storage_label, wrap), (self.network_hint, wrap))
 
         def resize_body(event):
-            self.body_canvas.itemconfigure(body_window, width=event.width)
-            wrap = max(px(100), event.width - px(70))
-            self.status_label.configure(wraplength=wrap - px(20))
-            self.address_label.configure(wraplength=wrap - px(28))
-            self.storage_label.configure(wraplength=wrap)
-        self.body_canvas.bind("<Configure>", resize_body)
-        def scroll_body(event):
-            if self.body_canvas.winfo_rootx() <= event.x_root <= self.body_canvas.winfo_rootx() + self.body_canvas.winfo_width():
-                if self.body_canvas.winfo_rooty() <= event.y_root <= self.body_canvas.winfo_rooty() + self.body_canvas.winfo_height():
-                    self.body_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
-        self.root.bind_all("<MouseWheel>", scroll_body, add="+")
+            if event.width != int(float(self.body_canvas.itemcget(body_window, "width"))):
+                self.body_canvas.itemconfigure(body_window, width=event.width)
+                wrap_body(event.width)
 
-        footer = ttk.Frame(self.root, style="Card.TFrame", padding=(px(28), px(16), px(28), px(18)))
+        wrap_body(initial_body_width)
+        self.body_canvas.bind("<Configure>", resize_body)
+        self.root.bind("<MouseWheel>", self._scroll_body, add="+")
+        self.root.bind("<FocusIn>", self._reveal_body_focus, add="+")
+
+        footer = ttk.Frame(self.root, padding=(px(28), 0, px(28), px(14)))
         footer.grid(row=2, column=0, sticky="ew")
         footer.columnconfigure(0, weight=1)
-        tk.Frame(footer, background="#e5d9e0", height=1).grid(row=0, column=0, sticky="ew", pady=(0, px(16)))
-        actions = ttk.Frame(footer, style="Card.TFrame")
-        actions.grid(row=1, column=0, sticky="ew")
+        tk.Frame(footer, background=LINE, height=px(1)).grid(row=0, column=0, sticky="ew")
+        self.status_label = ttk.Label(footer, textvariable=self.status, style="Muted.TLabel",
+                                      wraplength=px(500), justify="left")
+        self.status_label.grid(row=1, column=0, sticky="ew", pady=(px(8), px(10)))
+        footer.bind("<Configure>", lambda event: self._wrap_labels((self.status_label, max(px(100), event.width - px(56)))))
+        actions = ttk.Frame(footer)
+        actions.grid(row=2, column=0, sticky="ew")
         actions.columnconfigure(0, weight=1)
         self.start_button = ttk.Button(actions, text="启动阅读器", style="Accent.TButton", command=self.start)
         self.start_button.grid(row=0, column=0, sticky="ew")
@@ -373,51 +374,127 @@ class LauncherWindow:
         except (ImportError, OSError):
             pass
 
-    def _configure_button_styles(self, style):
-        """Keep ttk button behavior, replacing only Clam's square artwork."""
+    @staticmethod
+    def _wrap_labels(*labels):
+        for label, width in labels:
+            if label.winfo_pixels(label.cget("wraplength") or 0) != width:
+                label.configure(wraplength=width)
+
+    @staticmethod
+    def _track_scroll_region(canvas, content):
+        size = None
+
+        def update_region(event):
+            nonlocal size
+            # Tk also sends Configure when scrolling moves the embedded frame.
+            extent = (event.width, event.height)
+            if extent != size:
+                size = extent
+                canvas.configure(scrollregion=(0, 0, *extent))
+        content.bind("<Configure>", update_region)
+
+    def _attach_scrollbar(self, parent, canvas, row=0):
+        px = lambda value: max(1, round(value * self.ui_scale))
+        parent.columnconfigure(1, minsize=px(14))
+        scrollbar = self.ttk.Scrollbar(parent, orient="vertical", style="Launcher.Vertical.TScrollbar",
+                                       command=canvas.yview)
+        scrollbar.grid(row=row, column=1, sticky="ns", padx=(px(6), 0))
+
+        def update_scrollbar(start, end):
+            visible = float(start) > 0 or float(end) < 1
+            if visible:
+                scrollbar.set(start, end)
+            if visible != bool(scrollbar.winfo_manager()):
+                if visible:
+                    scrollbar.grid()
+                else:
+                    scrollbar.grid_remove()
+        canvas.configure(yscrollcommand=update_scrollbar)
+
+    def _scroll_body(self, event):
+        canvas = self.body_canvas
+        viewport = canvas.master
+        if (canvas.winfo_rootx() <= event.x_root < viewport.winfo_rootx() + viewport.winfo_width()
+                and canvas.winfo_rooty() <= event.y_root < canvas.winfo_rooty() + canvas.winfo_height()):
+            return self._scroll_canvas(canvas, event.delta)
+        return None
+
+    def _scroll_canvas(self, canvas, delta):
+        if delta and canvas.yview() != (0.0, 1.0):
+            distance = max(1, round(abs(delta) * 54 * self.ui_scale / 120))
+            canvas.yview_scroll(-distance if delta > 0 else distance, "units")
+            return "break"
+        return None
+
+    def _reveal_body_focus(self, event):
+        canvas = self.body_canvas
+        widget = event.widget
+        if not isinstance(widget, (self.ttk.Entry, self.ttk.Button, self.ttk.Checkbutton)):
+            return
+        if not str(widget).startswith(str(self.body_content) + "."):
+            return
+        margin = round(6 * self.ui_scale)
+        top = widget.winfo_rooty() - canvas.winfo_rooty()
+        bottom = top + widget.winfo_height()
+        if top < margin:
+            canvas.yview_scroll(top - margin, "units")
+        elif bottom > canvas.winfo_height() - margin:
+            canvas.yview_scroll(bottom - canvas.winfo_height() + margin, "units")
+
+    def _configure_control_styles(self, style):
+        """Use rounded artwork with standard Tk button and text editing behavior."""
         from PIL import ImageTk
         px = lambda value: max(1, round(value * self.ui_scale))
-        card, page, accent = "#fefdfd", "#f7f2f4", "#ea5098"
-        style.configure("TButton", padding=(px(16), px(10)), font=("Microsoft YaHei UI", 10),
-                        background=card, foreground="#2c2b2b", relief="flat", borderwidth=0)
-        style.configure("Compact.TButton", padding=(px(12), px(8)), font=("Microsoft YaHei UI", 9))
-        style.configure("Folder.TButton", padding=(px(12), px(10)))
-        style.configure("Remove.TButton", padding=(px(12), px(10)), foreground="#a23868")
-        style.configure("Accent.TButton", foreground=card, font=("Microsoft YaHei UI", 10, "bold"))
-        secondary = (("#f1e4eb", "#ceb6c3"), ("#ead4e0", "#bb8ba4"), ("#e1c5d5", "#b87596"))
+        style.configure("TButton", padding=(px(16), px(9)), font=("Microsoft YaHei UI", 10),
+                        background=PAGE, foreground=TEXT, relief="flat", borderwidth=0)
+        style.map("TButton", background=[], lightcolor=[], darkcolor=[], bordercolor=[],
+                  foreground=[("disabled", "#828282")])
+        style.configure("Compact.TButton", padding=(px(12), px(6)), font=("Microsoft YaHei UI", 9))
+        style.configure("Folder.TButton", padding=(px(12), px(9)))
+        style.configure("Remove.TButton", padding=(px(12), px(9)), foreground="#993657")
+        style.configure("Accent.TButton", foreground=PAGE, font=("Microsoft YaHei UI", 10, "bold"))
+        secondary = ((PAGE, "#d5d5d5"), ("#f3f3f3", "#bcbcbc"), ("#eaeaea", "#bcbcbc"))
         palettes = {
-            "TButton": (card, secondary, accent),
-            "Compact.TButton": (card, secondary, accent),
-            "Page.Compact.TButton": (page, secondary, accent),
-            "Folder.TButton": (card, secondary, accent),
-            "Outline.TButton": (card, ((card, "#cdbfc7"), secondary[1], secondary[2]), accent),
-            "Remove.TButton": (card, (("#fff1f6", "#d9b7c8"), secondary[1], secondary[2]), accent),
-            "Accent.TButton": (card, ((accent, accent), ("#d94389", "#d94389"), ("#c73579", "#c73579")), card),
+            "TButton": secondary,
+            "Remove.TButton": ((PAGE, "#d5d5d5"), ("#fff3f7", "#e3bdcd"), ("#f9e5ed", "#d8b2c2")),
+            "Accent.TButton": (("#ba3069", "#ba3069"), ("#a9285d", "#a9285d"), ("#94224f", "#94224f")),
         }
-        self.button_images = {}
-        self.button_surface_elements = {}
-        for name, (surround, colors, focus) in palettes.items():
-            # A ttk window paints its background before drawing the element.
-            # Match the parent here, so transparent rounded corners blend into
-            # the card or page instead of exposing a rectangular colored tile.
-            style.configure(name, background=surround)
-            style.map(name, background=[], bordercolor=[], lightcolor=[], darkcolor=[],
-                      foreground=[("disabled", "#a59aa1")])
-            images = []
-            for fill, border in (*colors, ("#f0ebee", "#e4dbe0")):
-                images.append(ImageTk.PhotoImage(rounded_button_surface(self.ui_scale, fill, border), master=self.root))
-            for fill, border in colors:
-                images.append(ImageTk.PhotoImage(rounded_button_surface(self.ui_scale, fill, border, focus), master=self.root))
+        self.control_images = []
+
+        def surface(fill, border, focus=None):
+            image = ImageTk.PhotoImage(rounded_control_surface(self.ui_scale, fill, border, focus), master=self.root)
+            self.control_images.append(image)
+            return image
+
+        for name, colors in palettes.items():
+            focus = PAGE if name == "Accent.TButton" else ACCENT
             element = f"Gravelle{id(self)}.{name}.surface"
-            style.element_create(element, "image", images[0],
-                                 ("disabled", images[3]), ("pressed", "focus", images[6]),
-                                 ("active", "focus", images[5]), ("focus", images[4]),
-                                 ("pressed", images[2]), ("active", images[1]),
+            style.element_create(element, "image", surface(*colors[0]),
+                                 ("disabled", surface(SUBTLE, LINE)),
+                                 ("pressed", "focus", surface(*colors[2], focus)),
+                                 ("active", "focus", surface(*colors[1], focus)),
+                                 ("focus", surface(*colors[0], focus)),
+                                 ("pressed", surface(*colors[2])), ("active", surface(*colors[1])),
                                  border=px(12), padding=0, sticky="nsew")
             style.layout(name, [(element, {"sticky": "nsew", "children": [
                 ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})]})])
-            self.button_images[name] = images  # Tk images must outlive their style elements.
-            self.button_surface_elements[name] = element
+
+        entry = f"Gravelle{id(self)}.entry.surface"
+        style.element_create(entry, "image", surface("#fafafa", "#d5d5d5"),
+                             ("disabled", surface(SUBTLE, LINE)), ("focus", surface(PAGE, ACCENT)),
+                             border=px(12), padding=0, sticky="nsew")
+        style.layout("TEntry", [(entry, {"sticky": "nsew", "children": [
+            ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
+        style.configure("TEntry", background=PAGE, foreground=TEXT, padding=(px(12), px(9)),
+                        insertcolor=TEXT, selectbackground="#f5d8e6", selectforeground=TEXT,
+                        font=("Microsoft YaHei UI", 10))
+        style.map("TEntry", foreground=[("disabled", "#737373")])
+
+        address = f"Gravelle{id(self)}.address.surface"
+        style.element_create(address, "image", surface(SUBTLE, LINE),
+                             border=px(12), padding=0, sticky="nsew")
+        style.layout("Address.TLabel", [(address, {"sticky": "nsew", "children": [
+            ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
 
     def _worker(self, kind, action):
         def run():
@@ -446,10 +523,10 @@ class LauncherWindow:
             widget.destroy()
         self.folder_widgets = []
         for index, value in enumerate(self.library_values):
-            row = self.ttk.Frame(self.folder_list, style="Card.TFrame")
+            row = self.ttk.Frame(self.folder_list)
             row.grid(row=index, column=0, sticky="ew", pady=(0 if index == 0 else px(10), 0))
             row.columnconfigure(0, weight=1)
-            entry = self.ttk.Entry(row, textvariable=value, font=("Microsoft YaHei UI", 10))
+            entry = self.ttk.Entry(row, textvariable=value)
             entry.grid(row=0, column=0, sticky="ew")
             browse = self.ttk.Button(row, text="浏览", style="Folder.TButton", command=lambda current=index: self.choose_folder(current))
             browse.grid(row=0, column=1, padx=(px(8), 0))
@@ -591,7 +668,7 @@ class LauncherWindow:
         dialog = tk.Toplevel(self.root)
         dialog.title("重置管理员密码")
         dialog.transient(self.root)
-        dialog.configure(background="#ffffff")
+        dialog.configure(background=PAGE)
         width = min(px(480), max(280, self.root.winfo_screenwidth() - px(48)))
         height = min(px(430), max(260, self.root.winfo_screenheight() - px(80)))
         x = max(0, min(self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2,
@@ -603,37 +680,33 @@ class LauncherWindow:
         dialog.rowconfigure(1, weight=1)
         ttk.Label(dialog, text="重置管理员密码", style="Field.TLabel", padding=(px(22), px(18))).grid(
             row=0, column=0, columnspan=2, sticky="ew")
-        canvas = tk.Canvas(dialog, background="#ffffff", highlightthickness=0, borderwidth=0)
+        canvas = tk.Canvas(dialog, background=PAGE, highlightthickness=0, borderwidth=0, yscrollincrement=1)
         canvas.grid(row=1, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(dialog, orient="vertical", command=canvas.yview)
-        scrollbar.grid(row=1, column=1, sticky="ns")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        body = ttk.Frame(canvas, style="Card.TFrame", padding=(px(22), 0, px(22), px(12)))
+        self._attach_scrollbar(dialog, canvas, row=1)
+        body = ttk.Frame(canvas, padding=(px(22), 0, px(22), px(12)))
         body.columnconfigure(0, weight=1)
         body_window = canvas.create_window(0, 0, anchor="nw", window=body)
         explanation = ttk.Label(body, text="重置前会停止此启动器管理的服务，保存后需要重新登录。外部启动的服务请先手动停止。",
-                                style="CardMuted.TLabel", justify="left", wraplength=width - px(60))
+                                style="Muted.TLabel", justify="left", wraplength=width - px(60))
         explanation.grid(row=0, column=0, sticky="ew", pady=(0, px(18)))
         first, second, error_text = tk.StringVar(), tk.StringVar(), tk.StringVar()
-        ttk.Label(body, text="新密码（8 至 256 个字符）", style="Card.TLabel").grid(row=1, column=0, sticky="w")
-        first_entry = ttk.Entry(body, textvariable=first, show="●", font=("Microsoft YaHei UI", 10))
+        ttk.Label(body, text="新密码（8 至 256 个字符）").grid(row=1, column=0, sticky="w")
+        first_entry = ttk.Entry(body, textvariable=first, show="●")
         first_entry.grid(row=2, column=0, sticky="ew", pady=(px(8), px(16)))
-        ttk.Label(body, text="再次输入新密码", style="Card.TLabel").grid(row=3, column=0, sticky="w")
-        second_entry = ttk.Entry(body, textvariable=second, show="●", font=("Microsoft YaHei UI", 10))
+        ttk.Label(body, text="再次输入新密码").grid(row=3, column=0, sticky="w")
+        second_entry = ttk.Entry(body, textvariable=second, show="●")
         second_entry.grid(row=4, column=0, sticky="ew", pady=(px(8), px(12)))
-        validation = ttk.Label(body, textvariable=error_text, style="Card.TLabel", justify="left", wraplength=width - px(60))
+        validation = ttk.Label(body, textvariable=error_text, justify="left", wraplength=width - px(60))
         validation.grid(row=5, column=0, sticky="ew")
-        body.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
+        self._track_scroll_region(canvas, body)
         def resize(event):
-            canvas.itemconfigure(body_window, width=event.width)
-            explanation.configure(wraplength=max(px(100), event.width - px(44)))
-            validation.configure(wraplength=max(px(100), event.width - px(44)))
+            if event.width != int(float(canvas.itemcget(body_window, "width"))):
+                canvas.itemconfigure(body_window, width=event.width)
+                wrap = max(px(100), event.width - px(44))
+                self._wrap_labels((explanation, wrap), (validation, wrap))
         canvas.bind("<Configure>", resize)
-        def scroll(event):
-            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
-            return "break"
-        dialog.bind("<MouseWheel>", scroll)
-        footer = ttk.Frame(dialog, style="Card.TFrame", padding=(px(22), px(14)))
+        dialog.bind("<MouseWheel>", lambda event: self._scroll_canvas(canvas, event.delta))
+        footer = ttk.Frame(dialog, padding=(px(22), px(14)))
         footer.grid(row=2, column=0, columnspan=2, sticky="ew")
         footer.columnconfigure(0, weight=1)
         def cancel():
@@ -840,10 +913,9 @@ def main(argv=None):
             parser.error("--serve requires --library and --data")
         return serve(LauncherConfig(port=arguments.port, share_port=arguments.share_port, https_port=arguments.https_port, lan_enabled=arguments.host == "0.0.0.0",
                                     library_paths=arguments.library), arguments.data, arguments.instance)
-    version = launcher_version()
     if arguments.version:
         if sys.stdout is not None:
-            print(version)
+            print(launcher_version())
         return 0
     storage = user_directory()
     config_path = arguments.config or storage / "launcher.json"
@@ -855,6 +927,7 @@ def main(argv=None):
                 config = LauncherConfig(port=arguments.port, share_port=arguments.share_port, https_port=arguments.https_port, lan_enabled=arguments.host == "0.0.0.0",
                                         library_paths=arguments.library)
             config.validate()
+            version = launcher_version()
             result = {"version": version, "data_directory": str(arguments.data or storage / "data"),
                       "configuration": str(config_path), **network_diagnostics(config),
                       "update": check_update(load_release_config(resource_root()), version)}
@@ -867,14 +940,15 @@ def main(argv=None):
     import tkinter as tk
     from tkinter import messagebox
     root = tk.Tk()
+    root.withdraw()
     instance_lock = SingleInstanceLock(storage / "launcher.lock", APP_MUTEX)
     if not instance_lock.acquire():
-        root.withdraw()
         messagebox.showinfo("Gravelle", "Gravelle 启动器已经打开，请从任务栏恢复窗口。", parent=root)
         root.destroy()
         return 0
     try:
         window = LauncherWindow(root, config_path, storage, instance_lock)
+        window.show()
         root.mainloop()
     finally:
         if "window" in locals():

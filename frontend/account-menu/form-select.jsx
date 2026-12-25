@@ -5,6 +5,21 @@ import { cx } from '@/utils/cx';
 
 const mounts = new WeakMap();
 
+// The menu is portaled into the dialog, which clips at its own edges even
+// when the viewport has more room. Keep the list scrollable on the roomier side.
+export function dialogMenuPosition(dialog, host, preferredHeight = Infinity) {
+  const bounds = dialog.getBoundingClientRect();
+  const trigger = host.getBoundingClientRect();
+  const above = trigger.top - Math.max(bounds.top, 0);
+  const below = Math.min(bounds.bottom, window.innerHeight) - trigger.bottom;
+  const inset = 12; // 4px trigger gap and 8px clearance inside the dialog
+  const useTop = above > below && below < preferredHeight + inset;
+  return {
+    popoverPlacement: useTop ? 'top start' : 'bottom start',
+    popoverMaxHeight: Math.max(1, Math.floor((useTop ? above : below) - inset)),
+  };
+}
+
 export function mountFormSelect(select, { onOpenChange, reader = false } = {}) {
   if (!select || select.multiple || select.size > 1) return null;
   if (mounts.has(select)) return mounts.get(select);
@@ -43,10 +58,15 @@ export function mountFormSelect(select, { onOpenChange, reader = false } = {}) {
   function setOpen(next) {
     if (open === next) return;
     open = next;
+    if (dialog) {
+      if (open) window.addEventListener('resize', sync);
+      else window.removeEventListener('resize', sync);
+    }
     render();
     onOpenChange?.(next);
   }
   function render() {
+    if (!mounts.has(select)) return;
     const options = Array.from(select.options, option => ({
       id: `option:${option.value}`, value: option.value, text: option.label, disabled: option.disabled, hidden: option.hidden,
     }));
@@ -56,7 +76,8 @@ export function mountFormSelect(select, { onOpenChange, reader = false } = {}) {
     const title = select.title || undefined;
     host.hidden = select.hidden;
     if (open && (disabled || host.hidden)) { setOpen(false); return; }
-    const next = JSON.stringify([available, selected?.id, disabled, open, title]);
+    const position = open && dialog ? dialogMenuPosition(dialog, host) : undefined;
+    const next = JSON.stringify([available, selected?.id, disabled, open, title, position]);
     if (signature === next) return;
     signature = next;
     root.render(
@@ -66,6 +87,7 @@ export function mountFormSelect(select, { onOpenChange, reader = false } = {}) {
           isDisabled={disabled} isOpen={open} onOpenChange={setOpen}
           className="board-form-select" triggerClassName="board-form-select-trigger" triggerTitle={title}
           popoverClassName="board-form-select-popover" popoverContainer={dialog || undefined}
+          {...position}
           value={selected?.id ?? null} disabledKeys={available.filter(option => option.disabled).map(option => option.id)}
           onChange={key => {
             const option = available.find(option => option.id === key);
@@ -98,12 +120,23 @@ export function mountFormSelect(select, { onOpenChange, reader = false } = {}) {
     if (element === enclosingLabel) continue;
     element.addEventListener('click', event => { event.preventDefault(); focus(); });
   }
-  new MutationObserver(sync).observe(select, { childList: true, subtree: true, characterData: true, attributes: true,
+  const observer = new MutationObserver(sync);
+  observer.observe(select, { childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: ['disabled', 'hidden', 'label', 'selected', 'title', 'value'] });
   select.addEventListener('change', sync);
   select.form?.addEventListener('reset', sync);
-  dialog?.addEventListener('close', () => setOpen(false));
-  const control = { focus, close() { setOpen(false); } };
+  const close = () => setOpen(false);
+  dialog?.addEventListener('close', close);
+  const control = { focus, close, unmount() {
+    observer.disconnect();
+    window.removeEventListener('resize', sync);
+    dialog?.removeEventListener('close', close);
+    select.form?.removeEventListener('reset', sync);
+    select.removeEventListener('change', sync);
+    mounts.delete(select);
+    root.unmount();
+    host.remove();
+  } };
   mounts.set(select, control);
   render();
   return control;

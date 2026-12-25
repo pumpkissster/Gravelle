@@ -117,6 +117,48 @@ function browserFixture() {
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('query library selection affects the upload only and is cleared on logout', async () => {
+  const fixture = browserFixture();
+  const a = 'a'.repeat(24), b = 'b'.repeat(24);
+  let libraries = [{ id: a, name: 'Photo', media_type: 'photo' }, { id: b, name: 'Magazine', media_type: 'magazine' }];
+  const uploads = [];
+  let scope, choose;
+  const ui = Search.create({ ...fixture, isAdmin: () => false, openBook() {},
+    post() { assert.fail('A search must never update the shared index'); },
+    api: async (path, options) => {
+      if (path.endsWith('/status')) return { enabled: true, available: true, search_libraries: libraries };
+      uploads.push([path, options.body]);
+      return { results: [{ book: { id: 'one' }, page: 0, match: 'exact' }] };
+    },
+    mountScope: (_host, callback) => ({ update(value) { if (value.forSearch) { scope = value; choose = callback; } }, clear() {} })
+  });
+  try {
+    ui.showSearch(); await flush();
+    assert.equal(scope.selection, null);
+    const input = fixture.find(fixture.searchHost, item => item.id === 'image-search-file');
+    const file = pngFile(); input.files = [file]; await input.dispatch('change'); await flush();
+    const run = fixture.find(fixture.searchHost, item => item.textContent === '开始搜索');
+    const results = fixture.find(fixture.searchHost, item => item.className === 'image-search-results');
+    choose([b]); await run.dispatch('click');
+    assert.deepEqual(uploads[0], ['/api/image-search/query?library_ids=' + b, file]);
+    assert.equal(results.children.length, 1);
+    choose([a, b]); assert.equal(results.children.length, 0);
+    await run.dispatch('click');
+    assert.deepEqual(uploads[1], ['/api/image-search/query?library_ids=' + a + ',' + b, file]);
+    choose([b]); ui.hideSearch(); ui.showSearch(); await flush();
+    assert.deepEqual(scope.selection, [b]);
+    libraries = libraries.slice(0, 1); fixture.document.listeners.visibilitychange(); await flush();
+    assert.deepEqual(scope.selection, []);
+    assert.equal(run.disabled, true);
+    await run.dispatch('click'); assert.equal(uploads.length, 2);
+    choose(null); await run.dispatch('click');
+    assert.deepEqual(uploads[2], ['/api/image-search/query', file]);
+    choose([a]); ui.reset(); ui.showSearch(); await flush();
+    assert.equal(scope.selection, null);
+    assert.equal(run.disabled, true);
+  } finally { ui.reset(); }
+});
+
 test('sidebar uses lightweight status outside image search and clears it on reset', async () => {
   const fixture = browserFixture();
   const calls = []; const activity = [];
@@ -135,6 +177,48 @@ test('sidebar uses lightweight status outside image search and clears it on rese
   assert.equal(calls.at(-1), '/api/image-search/activity');
   ui.reset();
   assert.deepEqual(activity, [true, false, true, false]);
+});
+
+test('index switch keeps the requested value during save and rolls back only on failure', async () => {
+  const fixture = browserFixture();
+  let resolve, reject;
+  const ui = Search.create({ ...fixture, openBook() {}, isAdmin: () => true,
+    api: async () => ({ enabled: true }),
+    post: () => new Promise((ok, fail) => { resolve = ok; reject = fail; }),
+  });
+  try {
+    ui.showSettings(); await flush();
+    const toggle = fixture.find(fixture.settingsHost, el => el.attributes['aria-label'] === '启用图片索引');
+    assert.equal(toggle.checked, true);
+    toggle.checked = false;
+    const saving = toggle.dispatch('change');
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, true);
+    assert.equal(toggle.attributes['aria-busy'], 'true');
+    resolve({ enabled: false });
+    await saving;
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    assert.equal(toggle.attributes['aria-busy'], 'false');
+
+    toggle.checked = true;
+    const retry = toggle.dispatch('change');
+    assert.equal(toggle.checked, true);
+    reject(new Error('保存失败'));
+    await retry;
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    assert.equal(toggle.attributes['aria-busy'], 'false');
+
+    toggle.checked = true;
+    const stale = toggle.dispatch('change');
+    ui.reset();
+    resolve({ enabled: true });
+    await stale;
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, true);
+    assert.equal(toggle.attributes['aria-busy'], 'false');
+  } finally { ui.reset(); }
 });
 
 test('saving a library scope uses the draft after polling and keeps the last saved selection', async () => {
@@ -161,6 +245,42 @@ test('saving a library scope uses the draft after polling and keeps the last sav
 });
 
 function pngFile() { const file = new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0])], { type: 'image/png' }); file.name = 'sample.png'; return file; }
+
+test('BoardUI drops share search validation, preview, removal focus and deferred submission', async () => {
+  const fixture = browserFixture();
+  let upload, focused = false;
+  const requests = [];
+  const ui = Search.create({ ...fixture, isAdmin: () => false, openBook() {},
+    mountFileUpload(input, options) {
+      assert.equal(input.id, 'image-search-file');
+      assert.equal(options.variant, 'search');
+      upload = options;
+      return { focus() { focused = true; } };
+    },
+    async api(path, options) {
+      if (path.endsWith('/status')) return { enabled: true, available: true };
+      requests.push(options.body);
+      return { results: [] };
+    },
+  });
+  try {
+    ui.showSearch(); await flush();
+    const run = fixture.find(fixture.searchHost, node => node.textContent === '开始搜索');
+    await upload.onSelect(new Blob(['bad data'], { type: 'image/png' }));
+    assert.equal(run.disabled, true);
+    const file = pngFile();
+    await upload.onSelect(file);
+    assert.equal(upload.target.hidden, true);
+    assert.equal(run.disabled, false);
+    assert.equal(requests.length, 0);
+    await run.dispatch('click');
+    assert.equal(requests[0], file);
+    await fixture.find(fixture.searchHost, node => node.textContent === '移除图片').dispatch('click');
+    assert.equal(focused, true);
+    assert.equal(upload.target.hidden, false);
+    assert.equal(run.disabled, true);
+  } finally { ui.reset(); }
+});
 
 test('reset revokes preview and blocks an upload that finishes after switching accounts', async () => {
   const fixture = browserFixture();

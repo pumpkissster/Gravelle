@@ -211,6 +211,46 @@ test('cancelling the file picker preserves an invalid-avatar error and does not 
   assert.throws(f.payload, /有效头像/);
 });
 
+test('cancelling an invalid replacement keeps the previous avatar without resetting it', async () => {
+  for (const draft of ['original', 'upload', 'default']) {
+    const f = fixture();
+    if (draft === 'upload') {
+      const reading = f.scope.readAvatarEdit('model', { name: 'valid.webp' });
+      f.reads[0].resolve(uploaded); await reading;
+    } else if (draft === 'default') f.scope.resetModelAvatar();
+    const previous = f.get('model-avatar-preview').src, payload = f.payload();
+    const invalid = f.scope.readAvatarEdit('model', { name: 'invalid.txt' });
+    f.reads.at(-1).reject(new Error('Unsupported file')); await invalid;
+    assert.equal(f.get('model-avatar-error').hidden, false);
+    assert.equal(f.get('model-avatar-status').hidden, true);
+    assert.equal(f.get('model-avatar-reset').textContent, '取消更换');
+    assert.equal(f.get('model-save').disabled, true);
+    f.scope.resetModelAvatar();
+    assert.equal(f.get('model-avatar-preview').src, previous);
+    assert.deepEqual(f.payload(), payload);
+    assert.equal(f.get('model-avatar-error').hidden, true);
+    assert.equal(f.get('model-avatar-reset').textContent, '恢复默认');
+    assert.equal(f.get('model-save').disabled, false);
+    assert.equal(f.requests.length, 0);
+  }
+});
+
+test('creating a model only offers removal after picking a picture and does not offer generation', async () => {
+  const f = fixture();
+  f.scope.showModelForm();
+  assert.equal(f.get('model-avatar-regenerate').hidden, true);
+  assert.equal(f.get('model-avatar-reset').hidden, true);
+  const reading = f.scope.readAvatarEdit('model', { name: 'portrait.webp' });
+  f.reads[0].resolve(uploaded); await reading;
+  assert.equal(f.get('model-avatar-reset').hidden, false);
+  assert.equal(f.get('model-avatar-reset').textContent, '移除头像');
+  assert.match(f.get('model-avatar-status').textContent, /保存后生效/);
+  f.scope.resetModelAvatar();
+  assert.equal(f.get('model-avatar-preview').src, '/default-avatar.png');
+  assert.equal(f.get('model-avatar-reset').hidden, true);
+  assert.equal(f.get('model-avatar-status').hidden, true);
+});
+
 test('discarding a pending generated avatar makes an AbortError silent and leaves the original model unchanged', async () => {
   const f = fixture(), original = JSON.stringify(f.model), generating = f.scope.regenerateModelAvatar();
   f.get('model-dialog').close();

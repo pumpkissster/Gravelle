@@ -80,6 +80,36 @@ class DatabaseBackupTests(unittest.TestCase):
             self.assertTrue(progress["completed"])
         self.assertEqual(app.sharing.reveal_password(share), {"password": "test-share-password"})
 
+    def test_v1_reading_preferences_survive_upgrade_and_remember_spread_settings(self):
+        album = self.media / "Book"
+        album.mkdir()
+        Image.new("RGB", (20, 30), "pink").save(album / "1.png")
+        original = {"reading_mode": "double", "reading_direction": "rtl"}
+        with closing(self.start()) as app:
+            app.register({"username": "reader", "password": "test-reader-password"}, "fixture")
+            app.save_library({"name": "Fixture", "media_type": "photo", "path": str(self.media)})
+            app.scan_thread.join(timeout=10)
+            book = app.listing()["books"][0]["id"]
+            app.save_reading_preferences(book, original)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("DROP TRIGGER catalog_revision_reading_preferences_update")
+            db.execute("ALTER TABLE reading_preferences DROP COLUMN cover_alone")
+            db.execute("ALTER TABLE reading_preferences DROP COLUMN spread_offset")
+            db.execute("PRAGMA user_version=1")
+
+        switches = {"cover_alone": False, "spread_offset": True}
+        with closing(self.start()) as app:
+            backup = app.migration_backup
+            self.assertIsNotNone(backup)
+            self.assertEqual(self.rows(backup, "PRAGMA user_version"), [(1,)])
+            columns = {row[1] for row in self.rows(backup, "PRAGMA table_info(reading_preferences)")}
+            self.assertTrue(columns.isdisjoint(switches))
+            self.assertEqual(app.book(book)["reading_preferences"], original)
+            app.save_reading_preferences(book, switches)
+        with closing(self.start()) as app:
+            self.assertIsNone(app.migration_backup)
+            self.assertEqual(app.book(book)["reading_preferences"], {**original, **switches})
+
     def test_backup_precedes_all_initializers_and_is_not_repeated_on_restart(self):
         child, share = self.create_pre_upgrade_fixture()
         first = self.start()

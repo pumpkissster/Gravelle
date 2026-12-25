@@ -19,7 +19,7 @@
   }
 
   const aborted = () => new DOMException('已取消选择头像。', 'AbortError');
-  function readFile(file, { signal } = {}) {
+  function readFile(file, { signal, verifyImage = false } = {}) {
     const validation = validateFile(file);
     if (!validation.valid) return Promise.reject(new Error(validation.error));
     if (signal?.aborted) return Promise.reject(aborted());
@@ -38,11 +38,21 @@
         finish(aborted());
         if (reader.readyState === 1) reader.abort();
       };
-      reader.onload = () => {
+      reader.onload = async () => {
         const value = reader.result;
         if (typeof value !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,/i.test(value)) {
-          finish(new Error('无法读取头像图片，请重新选择。'));
-        } else finish(null, value);
+          return finish(new Error('无法读取头像图片，请重新选择。'));
+        }
+        if (verifyImage) {
+          try {
+            const preview = new Image();
+            preview.src = value;
+            await preview.decode();
+          } catch {
+            return finish(new Error('图片无法打开，请重新选择。'));
+          }
+        }
+        finish(null, value);
       };
       reader.onerror = () => finish(new Error('无法读取头像图片，请重新选择。'));
       reader.onabort = () => finish(aborted());

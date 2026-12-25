@@ -39,6 +39,12 @@ test('opening a work from magazine search preserves the selected result group', 
   assert.deepEqual(Routes.parse('#/search?media=unknown'), { view: 'search' });
   assert.deepEqual(Routes.parse('#/search?type=image&media=magazine'), { view: 'search', image: true });
 });
+test('storage management is a copyable settings subpage', () => {
+  const route = { view: 'settings', section: 'storage' };
+  assert.equal(Routes.hash(route), '#/settings/storage');
+  assert.deepEqual(Routes.parse('#/settings/storage'), route);
+});
+
 test('cache settings use a stable second-level route', () => {
   const route = { view: 'settings', section: 'cache' };
   assert.equal(Routes.hash(route), '#/settings/cache');

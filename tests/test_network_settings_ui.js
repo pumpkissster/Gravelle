@@ -25,7 +25,7 @@ function fixture(options = {}) {
   const doc = { defaultView: win, createElement(tag) { return new Element(tag, doc); } }; const host = new Element('section', doc);
   const walk = node => [node, ...node.children.flatMap(walk)]; const get = name => walk(host).find(node => node.name === name || node.textContent === name);
   let admin = true;
-  const ui = Network.create({ host, isAdmin: () => admin, api: async path => { calls.push(path); return options.api ? options.api(path) : { ...initial }; }, post: async (path, data) => { posts.push({ path, data }); if (options.post) return options.post(path, data); const response = { ...initial, ...data, security_entry_path: data.security_entry_enabled ? '/' + data.security_entry_code : '/' }; if ('connection_mode' in response) { response.certificate_password_set = Object.prototype.hasOwnProperty.call(data, 'certificate_password') ? Boolean(data.certificate_password) : initial.certificate_password_set; response.https_listening = data.connection_mode === 'https'; response.share_scheme = data.connection_mode === 'https' ? 'https' : 'http'; } if (data.certificate_upload) response.certificate_path = '/data/https-certificates/generated.pfx'; delete response.certificate_password; delete response.certificate_upload; return response; }, toast: value => messages.push(value) });
+  const ui = Network.create({ host, mountFileUpload: options.mountFileUpload, isAdmin: () => admin, api: async path => { calls.push(path); return options.api ? options.api(path) : { ...initial }; }, post: async (path, data) => { posts.push({ path, data }); if (options.post) return options.post(path, data); const response = { ...initial, ...data, security_entry_path: data.security_entry_enabled ? '/' + data.security_entry_code : '/' }; if ('connection_mode' in response) { response.certificate_password_set = Object.prototype.hasOwnProperty.call(data, 'certificate_password') ? Boolean(data.certificate_password) : initial.certificate_password_set; response.https_listening = data.connection_mode === 'https'; response.share_scheme = data.connection_mode === 'https' ? 'https' : 'http'; } if (data.certificate_upload) response.certificate_path = '/data/https-certificates/generated.pfx'; delete response.certificate_password; delete response.certificate_upload; return response; }, toast: value => messages.push(value) });
   return { ui, host, win, get, walk, calls, posts, history, copied, messages, setAdmin(value) { admin = value; }, form: () => walk(host).find(node => node.tagName === 'form') };
 }
 
@@ -104,6 +104,38 @@ test('upload payload replaces the path draft and does not send uploads while HTT
   const result = Network.payload({ ...tlsState, connection_mode: 'https', certificate_path: '/stale/not-a-certificate', certificate_upload });
   assert.deepEqual(result.certificate_upload, certificate_upload); assert.ok(!('certificate_path' in result));
   for (const value of [{ ...tlsState, certificate_upload }, { ...state, certificate_upload }, { ...tlsState, connection_mode: 'https', certificate_upload: { name: '../secret.pfx', data: 'AQID' } }, { ...tlsState, connection_mode: 'https', certificate_upload: { name: 'a.pfx', data: '' } }, { ...tlsState, connection_mode: 'https', certificate_upload: { name: 'a.pfx', data: 'not-base64!' } }, { ...tlsState, connection_mode: 'https', certificate_upload: { name: 'a.pfx', data: 'A===' } }]) assert.throws(() => Network.payload(value));
+});
+
+test('BoardUI certificate drops are validated, cancellable and read only on save', async () => {
+  let input, drop;
+  const f = fixture({
+    state: { ...tlsState, connection_mode: 'https', certificate_path: '/old/example.pfx' },
+    mountFileUpload(source, options) {
+      assert.equal(options.variant, 'certificate');
+      input = source;
+      drop = options.onSelect;
+    },
+  });
+  f.ui.show(); await tick();
+  assert.equal(input, f.get('certificate_file'));
+  assert.equal(input.disabled, false);
+  const bad = sampleCertificate('invalid.txt');
+  drop(bad);
+  assert.equal(bad.readCalls, 0);
+  assert.equal(f.get('certificate_path').disabled, false);
+  const file = sampleCertificate('new.p12');
+  drop(file);
+  assert.equal(f.get('certificate_path').disabled, true);
+  assert.equal(file.readCalls, 0);
+  assert.equal(f.posts.length, 0);
+  f.get('取消上传').emit('click');
+  await f.form().emit('submit');
+  assert.equal(file.readCalls, 0);
+  assert.ok(!('certificate_upload' in f.posts[0].data));
+  drop(file);
+  await f.form().emit('submit');
+  assert.equal(file.readCalls, 1);
+  assert.deepEqual(f.posts[1].data.certificate_upload, { name: 'new.p12', data: 'AwgMTQ==' });
 });
 
 test('choosing a certificate stages it locally until save, then shows the returned managed path', async () => {

@@ -176,6 +176,38 @@ class ImageSearchCropTests(ImageSearchFixture):
         self.assertEqual(list(self.manager.root.iterdir()), [])
         self.assertEqual(self.manager.processes, set())
 
+    def test_selected_library_limits_both_matching_passes_before_ranking(self):
+        other = self.media / "other" / "copy"
+        other.mkdir(parents=True)
+        (other / "1.png").write_bytes(self.source)
+        other_id = self.create_library(other.parent, "Another searchable library")
+        self.enable()
+        query = cropped_query(self.illustration)
+        self.error(400, self.manager.query, query, library_ids=[])
+        queries = []
+        connect = self.app.connect
+
+        def traced():
+            db = connect()
+            db.set_trace_callback(queries.append)
+            return db
+
+        with patch.object(self.app, "connect", side_effect=traced), \
+                patch.object(self.manager, "_distance", wraps=self.manager._distance) as score, \
+                patch.object(self.manager, "_match_candidates", wraps=self.manager._match_candidates) as crop:
+            result = self.manager.query(query, library_ids=[other_id], limit=1)
+        self.assertEqual(score.call_count, 1)
+        self.assertEqual(result["total"], 1)
+        other_book = result["results"][0]["book_id"]
+        self.assertNotEqual(other_book, self.book_id)
+        self.assertEqual({row["book_id"] for row in crop.call_args.args[1]}, {other_book})
+        passes = [sql for sql in queries if "CROSS JOIN is_pages" in sql]
+        self.assertEqual(len(passes), 2)
+        with closing(connect()) as db:
+            for sql in passes:
+                plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + sql)]
+                self.assertTrue(any("is_pages_status" in step and "book_id=?" in step for step in plan), plan)
+
     def test_crop_candidates_respect_authorized_and_hidden_libraries_before_limit(self):
         private = self.media / "private" / "secret"
         private.mkdir(parents=True)

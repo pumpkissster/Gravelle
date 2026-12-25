@@ -137,7 +137,7 @@ const styles = sortCx({
   timestamp: "text-body-regular text-text-tertiary",
   description: "text-body-regular text-text-secondary",
   actions: "mt-1.5 flex flex-wrap items-center gap-2",
-  close: "absolute top-3 end-3",
+  close: "notification-dismiss absolute top-3 end-3",
   status: {
     neutral: "bg-background-tertiary-default text-text-secondary",
     information:

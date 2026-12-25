@@ -78,6 +78,8 @@ export interface SelectProps<T extends object>
   /** Classes for the open popover (e.g. constrain its width). */
   popoverClassName?: string;
   popoverContainer?: Element;
+  popoverPlacement?: "top start" | "bottom start";
+  popoverMaxHeight?: number;
   triggerTitle?: string;
   /** `md` (default) or `sm` for compact/dense contexts (e.g. compact tables). */
   size?: SelectSize;
@@ -97,6 +99,8 @@ export function Select<T extends object>({
   triggerClassName,
   popoverClassName,
   popoverContainer,
+  popoverPlacement,
+  popoverMaxHeight,
   triggerTitle,
   isOpen: controlledOpen,
   onOpenChange,
@@ -176,6 +180,8 @@ export function Select<T extends object>({
           <AriaPopover
             ref={popoverRef}
             UNSTABLE_portalContainer={popoverContainer}
+            placement={popoverPlacement}
+            maxHeight={popoverMaxHeight}
             isNonModal
             offset={4}
             className={cx(

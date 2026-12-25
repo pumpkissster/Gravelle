@@ -40,10 +40,76 @@ function fixture() {
   vm.createContext(context); vm.runInContext(source.slice(start, end), context);
   const scrollStart = source.indexOf('  function loadScrollPage(index,'); const scrollEnd = source.indexOf('  function scheduleVisibleScroll()', scrollStart);
   vm.runInContext(source.slice(scrollStart, scrollEnd), context);
+  const renderStart = source.indexOf('  async function renderPage(');
+  vm.runInContext(source.slice(renderStart, source.indexOf('  function readerMemoryBudget()', renderStart)), context);
   function finish(image, width = 800) { image.naturalWidth = width; image.naturalHeight = Math.round(width * 842 / 595); (image.onload || image.listeners.load)(); }
   async function show() { const pending = context.loadReaderImage(0); finish(requests.at(-1)); const image = await pending; image.parentElement = wrap; wrap.images = [image]; return image; }
   return { context, requests, wrap, viewport, reader, state, finish, show };
 }
+
+function pagedFixture() {
+  const f = fixture();
+  f.reader.book.format = 'webdav';
+  f.reader.index = 0;
+  f.progress = [];
+  f.wrap.dataset = {};
+  f.wrap.replaceChildren = (...children) => { f.wrap.images = children; };
+  Object.assign(f.context, {
+    currentSpread: () => f.state.prefs.mode === 'double' ? [1, 2] : [f.reader.index],
+    $$: () => f.wrap.images.filter(item => item.dataset),
+    readerLoading: text => ({ text }), makePageError: (message, retry) => ({ message, retry }),
+    readerDirection: () => 'ltr', mousePager: { reset() {} }, markVisiblePage: index => f.progress.push(index),
+    cancelPageTurn() {}, animatePageTurn() {}, updateReaderPosition() {}, rebuildSpreads() {}, preloadNeighbors() {},
+  });
+  return f;
+}
+
+test('a slow turn clears the old page immediately and late decoding cannot overwrite a newer page', async () => {
+  const f = pagedFixture(); await f.show();
+  f.reader.index = 1;
+  const second = f.context.renderPage(1);
+  assert.equal(f.wrap.images[0].text, '第 2 页加载中…');
+  assert.equal(f.viewport.scrollTop, 0);
+  const slow = f.requests.at(-1);
+  let release;
+  slow.decode = () => new Promise(resolve => { release = resolve; });
+  f.finish(slow);
+  assert.equal(f.reader.pageCache.peek(1).loaded, false);
+  f.reader.index = 2;
+  const third = f.context.renderPage(1);
+  assert.equal(f.wrap.images[0].text, '第 3 页加载中…');
+  assert.deepEqual(f.progress, []);
+  const latest = f.requests.at(-1);
+  f.finish(latest); await third;
+  release(); await second;
+  assert.equal(f.wrap.images[0], latest);
+  assert.deepEqual(f.progress, [2]);
+  f.reader.index = 1;
+  const back = f.context.renderPage();
+  assert.equal(f.wrap.images[0], latest);
+  await back;
+  assert.equal(f.wrap.images[0], slow);
+  assert.equal(f.requests.length, 3);
+});
+
+test('double page waits for both images, retrying only the failed page before saving progress', async () => {
+  const f = pagedFixture();
+  f.state.prefs.mode = 'double';
+  const turn = f.context.renderPage(1);
+  const [left, right] = f.requests;
+  f.finish(left); await Promise.resolve();
+  assert.equal(f.wrap.images[0].text, '第 2、3 页加载中…');
+  right.onerror(); await turn;
+  assert.match(f.wrap.images[0].message, /第 3 页加载失败/);
+  const retry = f.wrap.images[0].retry();
+  assert.equal(f.requests.length, 3);
+  assert.deepEqual(f.progress, []);
+  const retried = f.requests.at(-1);
+  f.finish(retried); await retry;
+  assert.equal(f.wrap.images[0], left);
+  assert.equal(f.wrap.images[1], retried);
+  assert.deepEqual(f.progress, [2]);
+});
 
 test('PDF resize reuses sufficient pages and atomically replaces a decoded sharper page without losing scroll', async () => {
   const f = fixture(); const first = await f.show(); const originalURL = first.src;

@@ -16,7 +16,7 @@
 
 ---
 
-Gravelle 把本地写真和杂志整理成可在浏览器阅读的书架。支持 Windows、macOS 和 Docker，同一账号可以在电脑、手机和平板上接着读。
+Gravelle 把本地写真和杂志整理成可在浏览器阅读的书架，也可通过 [OpenList 或 WebDAV](docs/webdav.md) 接入网盘图片文件夹（试用）。支持 Windows、macOS 和 Docker，同一账号可以在电脑、手机和平板上接着读。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-dark.jpg">
@@ -99,7 +99,7 @@ docker compose up -d
 
 - **整理与阅读**　[杂志库](docs/magazines.md) · [PDF](docs/pdf.md) · [EPUB](docs/epub.md) · [以图搜图](docs/image-search.md)
 - **服务与访问**　[用户与权限](docs/users.md) · [单本分享](docs/sharing.md) · [网络设置](docs/network.md)
-- **存储与性能**　[图片优化](docs/transcoding.md) · [缓存管理](docs/cache.md) · [性能设置](docs/performance.md)
+- **存储与性能**　[网盘接入（OpenList / WebDAV 试用）](docs/webdav.md) · [图片优化](docs/transcoding.md) · [缓存管理](docs/cache.md) · [性能设置](docs/performance.md)
 
 升级前，停止服务并备份完整资料目录，沿用原作品路径和挂载。各平台的资料位置和更新步骤见上面的安装说明。
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections import deque
+from collections import defaultdict, deque
 from contextlib import closing, contextmanager
 from datetime import date
 import fnmatch
@@ -41,6 +41,7 @@ import threading
 import time
 import unicodedata
 import warnings
+import weakref
 from urllib.parse import parse_qs, urlsplit
 import zipfile
 
@@ -63,8 +64,9 @@ from sharing import SharingManager
 from network_settings import (NetworkSettings, ENTRY_COOKIE, ENTRY_SECONDS,
                               SHARE_STATIC, SHARE_PAGE, SHARE_GET, SHARE_POST)
 from https_settings import HTTPSSettingsError, MAX_CERTIFICATE_BODY_BYTES, load_context
+from webdav_storage import WebDAVStorage, PREFIX as DAV_PREFIX, COVER_SIGNATURE_SQL, PAGE_VERSION_CHARS
 
-VERSION = "0.9.9"
+VERSION = "0.9.10"
 MEDIA_TYPES = {"manga_jp", "manga_kr", "comic_us", "photo", "magazine"}
 LIBRARY_ORDER_SQL = "l.display_order IS NULL,l.display_order,l.created_at,l.id"
 IMAGE_TYPES = {
@@ -109,6 +111,8 @@ STATIC_FILES = {
     "/sharing-ui.css": "sharing-ui.css",
     "/share-reader.js": "share-reader.js",
     "/share-reader.css": "share-reader.css",
+    "/share-field.js": "share-field.js",
+    "/share-field.css": "share-field.css",
     "/share-crypto.js": "share-crypto.js",
     "/vendor/noble-gcm.js": "vendor/noble-gcm.js",
     "/vendor/noble-ciphers-LICENSE.txt": "vendor/noble-ciphers-LICENSE.txt",
@@ -126,6 +130,7 @@ STATIC_FILES = {
     "/image-search-ui.js": "image-search-ui.js",
     "/cache-management-ui.js": "cache-management-ui.js",
     "/network-settings-ui.js": "network-settings-ui.js",
+    "/webdav-ui.js": "webdav-ui.js",
     "/network-settings-ui.css": "network-settings-ui.css",
     "/board-skin.css": "board-skin.css",
     "/fonts/LibreCaslonText.ttf": "fonts/LibreCaslonText.ttf",
@@ -543,6 +548,7 @@ class Library:
         self.auth_lock = threading.RLock()
         self.attempts: dict[str, deque] = {}
         self.cover_lock = threading.RLock()
+        self.remote_cover_locks = weakref.WeakValueDictionary()
         self.covers = self.data / "covers"
         self.covers.mkdir(exist_ok=True)
         self.avatar_lock = threading.RLock()
@@ -562,6 +568,7 @@ class Library:
                     connection.execute(f"ALTER TABLE {table} ADD COLUMN position REAL NOT NULL DEFAULT 0")
         self.signing_key = self._load_secret()
         self.network = NetworkSettings(self)
+        self.webdav = WebDAVStorage(self, ReaderError)
         self.task_scheduler = SharedTaskScheduler(self, ReaderError)
         self.task_runs = TaskRunHistory(self)
         self.change_monitor = LibraryChangeMonitor(
@@ -744,6 +751,13 @@ class Library:
                 connection.execute("ALTER TABLE media_libraries ADD COLUMN display_order INTEGER")
             if "incremental_scan" not in library_columns:
                 connection.execute("ALTER TABLE media_libraries ADD COLUMN incremental_scan INTEGER NOT NULL DEFAULT 0")
+            if "webdav_scan_interval" not in library_columns:
+                # Keep existing remote libraries on their previous schedule.
+                connection.execute("ALTER TABLE media_libraries ADD COLUMN webdav_scan_interval INTEGER NOT NULL DEFAULT -1")
+            if "webdav_last_scan" not in library_columns:
+                connection.execute("ALTER TABLE media_libraries ADD COLUMN webdav_last_scan REAL")
+            if "webdav_precache" not in library_columns:
+                connection.execute("ALTER TABLE media_libraries ADD COLUMN webdav_precache INTEGER NOT NULL DEFAULT 0")
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(books)")}
             if "library_id" not in columns:
                 connection.execute("ALTER TABLE books ADD COLUMN library_id TEXT")
@@ -773,6 +787,8 @@ class Library:
                 connection.execute("ALTER TABLE books ADD COLUMN pdf_sizes TEXT NOT NULL DEFAULT '[]'")
             if "epub_metadata" not in columns:
                 connection.execute("ALTER TABLE books ADD COLUMN epub_metadata TEXT NOT NULL DEFAULT '{}'")
+            if "webdav_versions" not in columns:
+                connection.execute("ALTER TABLE books ADD COLUMN webdav_versions TEXT NOT NULL DEFAULT ''")
             for table in ("models", "owner_account"):
                 avatar_columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
                 if "avatar_file" not in avatar_columns:
@@ -867,6 +883,8 @@ class Library:
 
     def directories(self, value=None):
         self.require_admin()
+        if isinstance(value, str) and value.startswith(DAV_PREFIX):
+            return self.webdav.browse(value)
         path = self._directory_path(str(self.root) if value is None else value)
         directories = []
         try:
@@ -896,6 +914,8 @@ class Library:
         result["exclude_rules"] = json.loads(row["exclude_rules"])
         result["hide_date_prefix"] = bool(row["hide_date_prefix"])
         result["incremental_scan"] = bool(row["incremental_scan"])
+        result["webdav_scan_interval"] = row["webdav_scan_interval"]
+        result["webdav_precache"] = bool(row["webdav_precache"])
         result["errors"] = [{key: value for key, value in error.items() if key != "scan_scope"}
                             for error in json.loads(row["errors"])]
         result["book_count"] = row["book_count"]
@@ -1015,12 +1035,16 @@ class Library:
     def _library_paths(self, value):
         if not isinstance(value, list) or not 1 <= len(value) <= 20:
             raise ReaderError("写真库目录需要是 1 至 20 个目录组成的数组。")
-        roots = [self._directory_path(item) for item in value]
-        for index, root in enumerate(roots):
-            if any(root == other or root.is_relative_to(other) or other.is_relative_to(root)
-                   for other in roots[:index]):
+        roots, groups = [], {True: [], False: []}
+        for item in value:
+            remote = isinstance(item, str) and item.startswith(DAV_PREFIX)
+            path = self.webdav.validate(item) if remote else str(self._directory_path(item))
+            root = PurePosixPath(path[len(DAV_PREFIX):]) if remote else Path(path)
+            if any(root.is_relative_to(other) or other.is_relative_to(root) for other in groups[remote]):
                 raise ReaderError("同一写真库的目录不能重复，也不能互相包含。")
-        return [str(root) for root in roots]
+            groups[remote].append(root)
+            roots.append(path)
+        return roots
 
     def save_library(self, body, library_id=None):
         self.require_admin()
@@ -1047,6 +1071,15 @@ class Library:
                 raise ReaderError("阅读方向需要是 ltr、rtl 或 ttb。")
             hide_date_prefix = body.get("hide_date_prefix", bool(previous.get("hide_date_prefix", 0)))
             incremental_scan = body.get("incremental_scan", bool(previous.get("incremental_scan", 0)))
+            had_remote = any(p.startswith(DAV_PREFIX) for p in json.loads(previous.get("paths", "[]")))
+            interval = body.get("webdav_scan_interval", previous["webdav_scan_interval"] if had_remote else 0)
+            precache = body.get("webdav_precache", bool(previous.get("webdav_precache", 0)))
+            if type(interval) is not int or interval not in (-1, 0, 3600, 21600, 86400):
+                raise ReaderError("请选择有效的网盘扫描间隔。")
+            if type(precache) is not bool:
+                raise ReaderError("预缓存网盘封面需要是布尔值。")
+            if not any(p.startswith(DAV_PREFIX) for p in paths):
+                interval, precache = 0, False
             apply_reading_defaults = body.get("apply_reading_defaults", False)
             if type(hide_date_prefix) is not bool:
                 raise ReaderError("隐藏作品名称中的日期需要是布尔值。")
@@ -1100,6 +1133,8 @@ class Library:
                     [library_id, *paths]).rowcount > 0
                 if index_sources_removed:
                     self.image_search.queue_catalogue_check(connection)
+            connection.execute("UPDATE media_libraries SET webdav_scan_interval=?,webdav_precache=? WHERE id=?",
+                               (interval, precache, library_id))
             if apply_reading_defaults:
                 # Include temporarily excluded or missing books so they still
                 # inherit these defaults when a future scan restores them.
@@ -1658,6 +1693,8 @@ class Library:
         with closing(self.connect()) as connection:
             for row in connection.execute("SELECT id,revision,path,paths FROM media_libraries WHERE incremental_scan=1"):
                 for root in json.loads(row["paths"]) or [row["path"]]:
+                    if root.startswith(DAV_PREFIX):
+                        continue
                     routes.setdefault(root, []).append((row["id"], row["revision"]))
         return routes
 
@@ -1677,27 +1714,29 @@ class Library:
         with self.state_lock, closing(self.connect()) as connection:
             if self.stop_event.is_set():
                 return
-            row = connection.execute("SELECT revision,incremental_scan FROM media_libraries WHERE id=?", (library_id,)).fetchone()
+            row = connection.execute("SELECT revision,incremental_scan,paths FROM media_libraries WHERE id=?", (library_id,)).fetchone()
             if not row or not row["incremental_scan"] or row["revision"] != revision:
                 return
             if library_id in self.pending_scans and library_id not in self.pending_scan_targets:
                 return  # An already queued full scan covers the batch.
+            queued_revision, combined = self.pending_scan_targets.get(library_id, (revision, set()))
+            if queued_revision != revision:
+                combined = set()
             if targets is not None:
-                queued_revision, combined = self.pending_scan_targets.get(library_id, (revision, set()))
-                if queued_revision != revision:
-                    combined = set()
                 for target in targets:
                     add_target(combined, target)
-                if len(combined) <= MAX_TARGETS:
-                    self.pending_scan_targets[library_id] = (revision, combined)
-                else:
-                    self.pending_scan_targets.pop(library_id, None)
-            else:
-                self.pending_scan_targets.pop(library_id, None)
+            if targets is None or len(combined) > MAX_TARGETS:
+                # An overflow in a filesystem watcher only applies to local roots.
+                combined = {t for t in combined if t.root.startswith(DAV_PREFIX)}
+                combined.update(ScanTarget(root, ".", "tree") for root in json.loads(row["paths"])
+                                if not root.startswith(DAV_PREFIX))
+            if not combined:
+                return
+            self.pending_scan_targets[library_id] = (revision, combined)
             self.pending_scans.add(library_id)
             self._start_scan_worker()
 
-    def start_scan(self, library_id=None):
+    def start_scan(self, library_id=None, *, automatic=False, cloud_only=False):
         if library_id is not None:
             self._library_config(library_id)
         self.require_permission("scan_libraries")
@@ -1706,18 +1745,42 @@ class Library:
                 return False
             if library_id is not None:
                 self._library_config(library_id, connection)
-                targets = [library_id]
-            else:
-                actor = self._actor(connection)
-                targets = [row["id"] for row in connection.execute(
-                    "SELECT id FROM media_libraries" if actor["role"] == "admin" else
-                    "SELECT library_id AS id FROM user_libraries WHERE user_id=?",
-                    () if actor["role"] == "admin" else (actor["id"],))]
-            self.pending_scans.update(targets)
-            if not targets:
+            query = "SELECT id,paths,revision,webdav_scan_interval,webdav_last_scan FROM media_libraries"
+            conditions, args = [], []
+            if library_id is not None:
+                conditions.append("id=?")
+                args.append(library_id)
+            elif cloud_only:
+                conditions.append("webdav_scan_interval>0 AND COALESCE(webdav_last_scan,0)+webdav_scan_interval<=?")
+                args.append(time.time())
+            actor = self._actor(connection)
+            if actor["role"] != "admin":
+                conditions.append("id IN (SELECT library_id FROM user_libraries WHERE user_id=?)")
+                args.append(actor["id"])
+            if conditions:
+                query += " WHERE " + " AND ".join(conditions)
+            queued = False
+            for row in connection.execute(query, args):
+                identifier = row["id"]
+                if automatic:
+                    if identifier in self.pending_scans or identifier == self.current_scan:
+                        continue
+                    paths = json.loads(row["paths"])
+                    interval = row["webdav_scan_interval"]
+                    due = (interval == -1 and not cloud_only) or (
+                        interval > 0 and (row["webdav_last_scan"] or 0) + interval <= time.time())
+                    selected = [path for path in paths if (due if path.startswith(DAV_PREFIX) else not cloud_only)]
+                    if not selected:
+                        continue
+                    if len(selected) < len(paths):
+                        self.pending_scan_targets[identifier] = (row["revision"], {
+                            ScanTarget(path, ".", "tree") for path in selected})
+                else:
+                    self.pending_scan_targets.pop(identifier, None)
+                self.pending_scans.add(identifier)
+                queued = True
+            if not queued:
                 return False
-            for identifier in targets:
-                self.pending_scan_targets.pop(identifier, None)
             self._start_scan_worker()
             return True
 
@@ -1727,19 +1790,23 @@ class Library:
         self.library_covers.start()
         self.cache_manager.start()
         self.change_monitor.start()
-        self.start_scan()
+        self.start_scan(automatic=True)
         self.periodic_thread = threading.Thread(target=self._periodic, name="scan-timer", daemon=True)
         self.periodic_thread.start()
 
     def _periodic(self):
+        # A per-library cloud interval can run even with the local timer off.
+        # Checking due times reads SQLite only, never contacts a remote server.
+        cloud_deadline = time.monotonic() + 60
+        revision = None
         while True:
             with self.scan_timer_condition:
-                while self.scan_interval <= 0 and not self.stop_event.is_set():
-                    self.scan_timer_condition.wait()
                 if self.stop_event.is_set():
                     return
-                revision = self.scan_timer_revision
-                deadline = time.monotonic() + self.scan_interval
+                if revision != self.scan_timer_revision:
+                    revision = self.scan_timer_revision
+                    local_deadline = time.monotonic() + self.scan_interval if self.scan_interval > 0 else float("inf")
+                deadline = min(local_deadline, cloud_deadline)
                 while not self.stop_event.is_set() and revision == self.scan_timer_revision:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -1749,12 +1816,17 @@ class Library:
                     return
                 if revision != self.scan_timer_revision:
                     continue
+                now = time.monotonic()
+                local_due = now >= local_deadline
+                if local_due:
+                    local_deadline = now + self.scan_interval
+                if now >= cloud_deadline:
+                    cloud_deadline = now + 60
             # A slow scan is already handling these sources. Do not queue a
             # duplicate full pass on every timer tick while it is still busy.
             with self.state_lock, self.scan_timer_condition:
-                if (not self.stop_event.is_set() and revision == self.scan_timer_revision
-                        and self.scan_interval > 0 and not self.scanning):
-                    self.start_scan()
+                if not self.stop_event.is_set() and revision == self.scan_timer_revision and not self.scanning:
+                    self.start_scan(automatic=True, cloud_only=not local_due)
 
     def set_scan_interval(self, seconds):
         with self.scan_timer_condition:
@@ -1811,7 +1883,7 @@ class Library:
                     config = self._library_config(library_id)
                     if scope is None:
                         self._scan_library(config)
-                    elif scope[0] == config["revision"] and config["incremental_scan"]:
+                    elif scope[0] == config["revision"]:
                         self._scan_library(config, sorted(scope[1]))
                 except ReaderError as error:
                     if error.status != 404:
@@ -2009,16 +2081,30 @@ class Library:
             index_columns = ("id", "signature", "pages", "source_root", "path", "format")
             index_before = {tuple(row[key] for key in index_columns) for row in cached.values()
                             if row["active"] and not row["removed"]}
+            cloud_ids = {(row["source_root"], row["path"]): row["id"]
+                         for row in cached.values() if row["format"] == "webdav"}
             previous_ids = {(self._source_identity(Path(row["source_root"]), row["path"]),
                              row["format"] if row["format"] in ("folder", "pdf", "epub") else "archive"): row["id"]
-                            for row in cached.values()}
+                            for row in cached.values() if row["format"] != "webdav"}
             scopes = [(root, None) for root in roots] if targets is None else [(item.root, item) for item in targets]
+            scans_remote = any(root.startswith(DAV_PREFIX) for root, _ in scopes)
             spellings = {}
             for target in targets or ():
                 spellings.setdefault((target.root, target.path.casefold()), set()).add(target.path)
             validated_roots = {}
             for root_value, target in scopes:
                 self._update_scan_activity(run, directory=None, work=None)
+                if root_value.startswith(DAV_PREFIX):
+                    try:
+                        remote_books = self._cloud_books(config, root_value, cloud_ids, rules, run)
+                        if not remote_books and any(row["source_root"] == root_value and row["active"]
+                                                    for row in cached.values()):
+                            raise ReaderError("网盘返回空目录，已保留上次扫描结果。请检查挂载和访问权限。")
+                        found.extend(remote_books)
+                    except ReaderError as error:
+                        unreadable.append((root_value, "."))
+                        report(".", str(error), "tree")
+                    continue
                 if root_value not in validated_roots:
                     try:
                         validated_roots[root_value] = self._directory_path(root_value)
@@ -2109,7 +2195,9 @@ class Library:
                                 book["pdf_sizes"] = json.dumps(sizes, separators=(",", ":"))
                                 found.append(book)
                             else:
-                                book_id = previous_ids.get((self._source_identity(root, relative), "archive")) or self._book_id("source\0" + self._source_identity(root, relative), "archive", library_id)
+                                # A renamed book may still own its old path-derived ID.
+                                # A new work at that path must get an independent ID.
+                                book_id = previous_ids.get((self._source_identity(root, relative), "archive")) or secrets.token_hex(12)
                                 previous = cached.get(book_id)
                                 signature = f"{info.st_size}:{info.st_mtime_ns}"
                                 if suffix == ".rar":
@@ -2158,7 +2246,7 @@ class Library:
                         signature = hashlib.sha256(json.dumps(
                             [(name, info.st_size, info.st_mtime_ns) for name, info in image_files],
                             ensure_ascii=False).encode()).hexdigest()
-                        book_id = previous_ids.get((self._source_identity(root, relative), "folder")) or self._book_id("source\0" + self._source_identity(root, relative), "folder", library_id)
+                        book_id = previous_ids.get((self._source_identity(root, relative), "folder")) or secrets.token_hex(12)
                         found.append(self._book(config, root, book_id, folder.name,
                                                 folder.parent, relative, "folder", pages,
                                                 sum(entry[1].st_size for entry in image_files),
@@ -2173,6 +2261,8 @@ class Library:
                 if self.stop_event.is_set():
                     return "interrupted"
                 self._update_scan_activity(run, done=index, work={"bookId": book["id"], "title": book["title"]})
+                if book["format"] == "webdav":
+                    continue  # Listing a cloud folder must not download every original.
                 try:
                     inspected[book["id"]] = self.transcoding.inspect_book(book)
                 except (OSError, ValueError, RuntimeError, ReaderError, zipfile.BadZipFile):
@@ -2185,6 +2275,7 @@ class Library:
                         size=0, width=0, height=0,
                         inspect_error=source_error)
                         for index, key in enumerate(json.loads(book["pages"]))]
+            self._match_renamed_books(library_id, cached, found, inspected, targets)
             if self.stop_event.is_set():
                 return "interrupted"
             self._update_scan_activity(run, stage="saving", done=len(found), work=None)
@@ -2213,29 +2304,28 @@ class Library:
                             prefix == "." or row["path"] == prefix or row["path"].startswith(prefix + "/"))
                             for source_root, prefix in unreadable):
                         connection.execute("UPDATE books SET active=1 WHERE id=? AND removed=0", (row["id"],))
-                removed = {row["id"] for row in connection.execute(
-                    "SELECT id FROM books WHERE removed=1 AND " + where, scan_arguments)}
                 for book in found:
-                    if book["id"] in removed:
-                        continue
                     previous = cached.get(book["id"])
                     if book["format"] == "epub" and previous:
                         old_epub = json.loads(previous["epub_metadata"])
                         if old_epub.get("metadata_version") != EPUB_METADATA_VERSION:
                             self._migrate_epub_locations(connection, book)
-                    connection.execute("""
+                    saved = connection.execute("""
                         INSERT INTO books
                         (id,title,series,path,format,page_count,size,modified,added_at,pages,signature,active,
-                         library_id,scan_revision,source_root,pdf_sizes,epub_metadata)
+                         library_id,scan_revision,source_root,pdf_sizes,epub_metadata,webdav_versions)
                         VALUES (:id,:title,:series,:path,:format,:page_count,:size,:modified,:added_at,:pages,
-                                :signature,1,:library_id,:scan_revision,:source_root,:pdf_sizes,:epub_metadata)
+                                :signature,1,:library_id,:scan_revision,:source_root,:pdf_sizes,:epub_metadata,:webdav_versions)
                         ON CONFLICT(id) DO UPDATE SET
                         title=excluded.title,series=excluded.series,path=excluded.path,
                         format=excluded.format,page_count=excluded.page_count,size=excluded.size,
                         modified=excluded.modified,pages=excluded.pages,signature=excluded.signature,
                         source_root=excluded.source_root,scan_revision=excluded.scan_revision,pdf_sizes=excluded.pdf_sizes,
-                        epub_metadata=excluded.epub_metadata,active=1
+                        epub_metadata=excluded.epub_metadata,webdav_versions=excluded.webdav_versions,active=1
+                        WHERE books.removed=0
                     """, book)
+                    if not saved.rowcount:
+                        continue  # Removed while the scan was running, possibly at the previous path.
                     self._apply_book_defaults(connection, config, Path(book["source_root"]), book)
                     if book["id"] in inspected:
                         self.transcoding.apply_book(connection, book, inspected[book["id"]])
@@ -2245,8 +2335,9 @@ class Library:
                     retained = [error for error in old_errors if "scan_scope" not in error or
                                 not any(target.covers(ScanTarget(*error["scan_scope"])) for target in targets)]
                     errors = (errors + retained)[:200]
-                connection.execute("UPDATE media_libraries SET last_scan=?,errors=? WHERE id=?",
-                    (scanned_at, json.dumps(errors, ensure_ascii=False), library_id))
+                connection.execute("""UPDATE media_libraries SET last_scan=?,errors=?,
+                    webdav_last_scan=CASE WHEN ? THEN ? ELSE webdav_last_scan END WHERE id=?""",
+                    (scanned_at, json.dumps(errors, ensure_ascii=False), scans_remote, scanned_at, library_id))
                 index_after = {tuple(row[key] for key in index_columns) for row in connection.execute(
                     "SELECT * FROM books WHERE active=1 AND removed=0 AND " + where, scan_arguments)}
                 index_changed = index_after != index_before or index_sources_changed or errors != old_errors
@@ -2256,6 +2347,9 @@ class Library:
                 self.image_search.wake_catalogue_check()
             LOG.info("Media library %s scan finished: %d books, %d warnings", config["name"], len(found), len(errors))
             self.library_covers.reconcile(library_id)
+            if scans_remote and config["webdav_precache"]:
+                self.library_covers.queue_webdav(library_id, revision,
+                    [book["id"] for book in found if book["format"] == "webdav"])
             if targets is None or any(book["format"] == "pdf" for book in found) or any(
                     book["format"] == "pdf" for book in cached.values()):
                 self.pdf.prune()
@@ -2273,9 +2367,140 @@ class Library:
                         (json.dumps(entries[:200], ensure_ascii=False), library_id))
             return "failed"
 
+    def _cloud_books(self, config, root, previous, rules, run):
+        def exclude(path, directory):
+            return is_hidden(path.rsplit("/", 1)[-1]) or self._excluded(path, rules, directory)
+
+        # Stage the whole remote root before publishing it. A failed subtree
+        # must never be confused with the removal of the remaining folders.
+        results = []
+        base = PurePosixPath(root[len(DAV_PREFIX):])
+        for directory, entries in self.webdav.walk(root, IMAGE_TYPES, exclude):
+            self._update_scan_activity(run, directories=run["directories"] + 1, directory=directory or ".")
+            if not entries:
+                continue
+            entries.sort(key=lambda entry: natural_key(entry.name))
+            pages = [str(PurePosixPath(directory) / entry.name) for entry in entries]
+            identities = [(e.name, e.size, e.modified, e.etag) for e in entries]
+            signature = hashlib.sha256(json.dumps(identities).encode()).hexdigest()
+            folder = base / directory
+            relative = directory or "."
+            identifier = previous.get((root, relative)) or secrets.token_hex(12)
+            book = self._book(config, base, identifier, folder.name, folder.parent, relative,
+                              "webdav", pages, sum(e.size for e in entries),
+                              max(e.modified for e in entries), signature)
+            book["source_root"] = root
+            book["webdav_versions"] = "".join(
+                hashlib.sha256(json.dumps(item).encode()).hexdigest()[:PAGE_VERSION_CHARS] for item in identities)
+            results.append(book)
+        return results
+
     @staticmethod
     def _source_identity(root, relative):
         return os.path.normcase(os.path.abspath(root.joinpath(*PurePosixPath(relative).parts)))
+
+    @staticmethod
+    def _source_missing(book, destination):
+        """Only a confirmed disappearance can be a rename. Never follow links."""
+        current = Path(book["source_root"])
+        check_case = book["path"].casefold() == destination.casefold()
+        try:
+            for component in safe_relative(book["path"]):
+                if check_case:
+                    # On case-insensitive volumes the old spelling still opens.
+                    with os.scandir(current) as entries:
+                        if not any(entry.name == component for entry in entries):
+                            return True
+                current /= component
+                if is_link_node(current.lstat()):
+                    return False
+        except FileNotFoundError:
+            return True
+        except (OSError, ReaderError):
+            pass
+        return False
+
+    @staticmethod
+    def _rename_keys(book, pages):
+        """Compare existing scan evidence without reading the source images again."""
+        if book["format"] == "rar":
+            # RAR has no tc_pages. Keep device/inode/size/mtime, drop change times.
+            stamp = book["signature"].split(":")
+            if len(stamp) >= 6 and stamp[0] == "rar" and stamp[2] != "0":
+                yield book["source_root"], "rar", tuple(stamp[1:5])
+            return
+        for page in pages:
+            version = page["source_version"]
+            if version == "unavailable":
+                continue
+            # A folder key includes the directory being renamed. ZIP/CBZ keys
+            # are already relative to the archive and carry entry CRC and size.
+            name = page["page_key"]
+            if book["format"] == "folder":
+                name = name.rsplit("/", 1)[-1]
+            yield book["source_root"], name, version
+
+    def _match_renamed_books(self, library_id, cached, found, inspected, targets):
+        """Retain an ID only for a one-to-one move within one library root."""
+        added = {book["id"]: book for book in found if book["id"] not in cached
+                 and book["format"] in ("folder", "zip", "cbz", "rar")}
+        if not added:
+            return
+        roots = {book["source_root"] for book in added.values()}
+        missing = {key: row for key, row in cached.items() if key not in inspected
+                   and not row["removed"] and row["source_root"] in roots}
+        with closing(self.connect()) as connection:
+            if targets is not None:
+                # A watcher can report deletion earlier, or only the destination.
+                # Size/mtime just narrow the lookup; page evidence is still required.
+                stamps = {(book["size"], book["modified"]) for book in added.values()}
+                condition = "active=0"
+                params = [library_id]
+                if len(stamps) <= MAX_TARGETS:
+                    pairs = ",".join("(?,?)" for _ in stamps)
+                    condition += f" OR (size,modified) IN (VALUES {pairs})"
+                    params.extend(value for pair in stamps for value in pair)
+                for row in connection.execute(f"""SELECT id,source_root,path,format,page_count,signature
+                        FROM books WHERE library_id=? AND removed=0 AND ({condition})""", params):
+                    if row["source_root"] in roots and row["id"] not in inspected:
+                        missing[row["id"]] = row
+
+            # Index just one old page per missing work. Only load the remainder
+            # when that page is present, even for a large batch of new imports.
+            page_sql = "SELECT page_key,source_version FROM tc_pages WHERE book_id=?"
+            anchors = defaultdict(list)
+            for old in missing.values():
+                if self.stop_event.is_set():
+                    return
+                first = connection.execute(page_sql + " LIMIT 1", (old["id"],))
+                anchor = next(self._rename_keys(old, first), None)
+                if anchor is not None:
+                    anchors[anchor].append(old)
+            if not anchors:
+                return
+
+            previous = defaultdict(list)
+            destinations = defaultdict(list)
+            for key, book in added.items():
+                if self.stop_event.is_set():
+                    return
+                current = set(self._rename_keys(book, inspected[key]))
+                for anchor in current:
+                    for old in anchors.get(anchor, ()):
+                        if old["format"] != "rar":
+                            rows = connection.execute(page_sql, (old["id"],))
+                            original = set(self._rename_keys(old, rows))
+                            if len(original) != old["page_count"] or not original <= current:
+                                continue
+                        if self._source_missing(old, book["path"]):
+                            previous[key].append(old["id"])
+                            destinations[old["id"]].append(key)
+
+        for key, choices in previous.items():
+            if len(choices) == 1 and len(destinations[choices[0]]) == 1:
+                old_id = choices[0]
+                added[key]["id"] = old_id
+                inspected[old_id] = inspected.pop(key)
 
     @staticmethod
     def _migrate_epub_locations(connection, book):
@@ -2314,7 +2539,7 @@ class Library:
         series = "未分类" if parent == root or not parent.is_relative_to(root) else parent.name
         return dict(id=book_id, title=title, series=series, path=path, format=format_name,
                     page_count=len(pages), size=size, modified=modified, added_at=time.time(),
-                    pages=json.dumps(pages, ensure_ascii=False), signature=signature,
+                    pages=json.dumps(pages, ensure_ascii=False), signature=signature, webdav_versions="",
                     library_id=config["id"], scan_revision=config["revision"], source_root=str(root), pdf_sizes="[]", epub_metadata="{}")
 
     @staticmethod
@@ -2433,6 +2658,11 @@ class Library:
             book["reading_direction"] = "ltr"
         book["reading_preferences"] = {"reading_mode": row["personal_reading_mode"],
                                        "reading_direction": row["personal_reading_direction"]}
+        # Omit untouched switches so the reader can apply its defaults. An
+        # explicit false is a saved choice, including on a different device.
+        for field in ("cover_alone", "spread_offset"):
+            if row[field] is not None:
+                book["reading_preferences"][field] = bool(row[field])
         book["models"] = models or []
         book["favorite"] = bool(row["favorite"])
         book["progress"] = None if row["page"] is None else {
@@ -2447,7 +2677,8 @@ class Library:
         columns = 'b.*' if book_id is not None else ','.join('b.' + name for name in (
             'id', 'title', 'series', 'path', 'format', 'page_count', 'size', 'modified', 'added_at',
             'signature', 'library_id', 'source_root', 'epub_metadata'))
-        sql = 'SELECT ' + columns + ''', p.page, p.completed, p.updated_at, p.position AS read_position, COALESCE(f.favorite,0) AS favorite,
+        sql = 'SELECT ' + columns + ', ' + COVER_SIGNATURE_SQL + ''' AS cover_signature,
+            p.page, p.completed, p.updated_at, p.position AS read_position, COALESCE(f.favorite,0) AS favorite,
             l.name AS library_name, l.path AS library_path,
             CASE WHEN l.media_type='photo' THEN COALESCE(library_author.name,folder_model.name,l.default_author)
                  ELSE COALESCE(library_author.name,l.default_author) END AS author,
@@ -2455,6 +2686,7 @@ class Library:
             COALESCE(rp.reading_mode,m.reading_mode_override,l.reading_mode) AS reading_mode,
             COALESCE(rp.reading_direction,m.reading_direction_override,l.reading_direction) AS reading_direction,
             rp.reading_mode AS personal_reading_mode, rp.reading_direction AS personal_reading_direction,
+            rp.cover_alone, rp.spread_offset,
             m.title AS title_override, COALESCE(m.release_date,'') AS release_date,
             COALESCE(m.magazine_info,'') AS magazine_info,
             COALESCE(m.cover_page,0) AS cover_page, m.reading_direction_override,
@@ -2476,8 +2708,11 @@ class Library:
         return connection.execute(sql, parameters).fetchall()
 
     def save_reading_preferences(self, book_id, body):
-        if any(key not in ('reading_mode', 'reading_direction') for key in body):
-            raise ReaderError('个人阅读偏好只接受阅读方式和方向。')
+        if not isinstance(body, dict) or set(body) - {'reading_mode', 'reading_direction', 'cover_alone', 'spread_offset'}:
+            raise ReaderError('个人阅读偏好只接受阅读方式、方向和双页设置。')
+        for field in ('cover_alone', 'spread_offset'):
+            if field in body and not isinstance(body[field], bool):
+                raise ReaderError('双页设置需要是开关值。')
         with closing(self.connect()) as connection, connection:
             connection.execute('BEGIN IMMEDIATE')
             book = self._select(connection, book_id)
@@ -2489,10 +2724,13 @@ class Library:
                 raise ReaderError('阅读方式需要是 single、double、webtoon 或 null。')
             if direction is not None and (not isinstance(direction, str) or direction not in ('ltr','rtl','ttb')):
                 raise ReaderError('阅读方向需要是 ltr、rtl、ttb 或 null。')
-            connection.execute('''INSERT INTO reading_preferences(user_id,book_id,reading_mode,reading_direction)
-                VALUES(?,?,?,?) ON CONFLICT(user_id,book_id) DO UPDATE SET
-                reading_mode=excluded.reading_mode,reading_direction=excluded.reading_direction''',
-                (self._actor(connection)['id'], book_id, mode, direction))
+            connection.execute('''INSERT INTO reading_preferences(
+                user_id,book_id,reading_mode,reading_direction,cover_alone,spread_offset)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,book_id) DO UPDATE SET
+                reading_mode=excluded.reading_mode,reading_direction=excluded.reading_direction,
+                cover_alone=excluded.cover_alone,spread_offset=excluded.spread_offset''',
+                (self._actor(connection)['id'], book_id, mode, direction,
+                 body.get('cover_alone', book['cover_alone']), body.get('spread_offset', book['spread_offset'])))
         return {'book': self.book(book_id)}
 
     def book(self, book_id, internal=False, management=False):
@@ -2581,7 +2819,8 @@ class Library:
 
     @staticmethod
     def _cover_version(book):
-        value = f"{book['signature']}:{book['cover_source']}:{book['cover_page']}:{book['cover_revision']}"
+        signature = book["cover_signature"] if book["format"] == "webdav" else book["signature"]
+        value = f"{signature}:{book['cover_source']}:{book['cover_page']}:{book['cover_revision']}"
         if book["format"] == "epub":
             value += ":epub-images-v2"
         return hashlib.sha256(value.encode()).hexdigest()[:24]
@@ -2914,8 +3153,22 @@ class Library:
     def models(self):
         with closing(self.connect()) as connection:
             models = self._models(connection)
+            if self._actor(connection)["role"] == "admin":
+                used = self._used_model_ids(connection)
+                for model in models:
+                    model["unused"] = model["id"] not in used
         models.sort(key=lambda model: natural_key(model["name"]))
         return {"models": models}
+
+    @staticmethod
+    def _used_model_ids(connection):
+        # Visible work counts can omit hidden libraries and offline sources.
+        # A folder binding can also survive a manual edit of the work's models.
+        return {row[0] for row in connection.execute("""
+            SELECT model_id FROM book_models
+            UNION SELECT folder_model_id FROM book_metadata WHERE folder_model_id IS NOT NULL
+            UNION SELECT default_author_id FROM media_libraries WHERE default_author_id IS NOT NULL
+        """)}
 
     def regenerate_model_avatar(self, model_id, body):
         """Return a small draft avatar; saving the model is a separate action."""
@@ -3057,41 +3310,51 @@ class Library:
             return {"model": self._models(connection, model_id)[0]}, status
 
     def remove_model(self, model_id):
+        return self.batch_models({"action": "remove", "ids": [model_id]})
+
+    def batch_models(self, body):
+        if body.get("action") != "remove":
+            raise ReaderError("模特批量操作仅支持移除。")
+        ids = self._batch_ids(body.get("ids"))
+        selected = set(ids)
+        expected = body.get("expected_unused", [])
+        unused = set(self._batch_ids(expected)) if expected != [] else set()
+        if not unused <= selected:
+            raise ReaderError("未使用的模特必须在所选范围内。")
+        marks = ",".join("?" for _ in ids)
         with self.state_lock, self.avatar_lock, closing(self.connect()) as connection, connection:
-            self._model_access(connection, model_id, editing=True)
+            connection.execute("BEGIN IMMEDIATE")
             self.require_permission("manage_models", connection)
-            model = connection.execute("SELECT * FROM models WHERE id=?", (model_id,)).fetchone()
-            if model is None:
-                raise ReaderError("模特不存在，请刷新后重试。", 404)
-            names = {model["normalized_name"]}
-            names.update(row["normalized_name"] for row in connection.execute(
-                "SELECT normalized_name FROM model_folder_names WHERE model_id=?", (model_id,)))
-            connection.executemany("INSERT OR IGNORE INTO suppressed_model_names(normalized_name) VALUES(?)",
-                                   [(name,) for name in names])
-            affected = [row["id"] for row in connection.execute("""SELECT b.id FROM books b
-                LEFT JOIN book_metadata m ON m.book_id=b.id
-                WHERE m.folder_model_id=? OR EXISTS
-                (SELECT 1 FROM book_models bm WHERE bm.book_id=b.id AND bm.model_id=?)
-                OR b.library_id IN (SELECT id FROM media_libraries
-                    WHERE default_author_id=? AND media_type='photo')""", (model_id, model_id, model_id))]
-            connection.executemany("INSERT OR IGNORE INTO book_metadata(book_id) VALUES(?)",
-                                   [(book_id,) for book_id in affected])
-            connection.executemany("UPDATE book_metadata SET models_auto_suppressed=1 WHERE book_id=?",
-                                   [(book_id,) for book_id in affected])
-            connection.execute("UPDATE book_metadata SET folder_model_id=NULL WHERE folder_model_id=?", (model_id,))
-            connection.execute("DELETE FROM book_models WHERE model_id=?", (model_id,))
+            self._validate_targets(connection, "models", ids)
+            if unused and not unused.isdisjoint(self._used_model_ids(connection)):
+                raise ReaderError("所选模特中有人已被使用，本次未移除任何模特。请重新选择。", 409)
+            connection.execute(f"""INSERT OR IGNORE INTO suppressed_model_names(normalized_name)
+                SELECT normalized_name FROM models WHERE id IN ({marks})""", ids)
+            connection.execute(f"""INSERT OR IGNORE INTO suppressed_model_names(normalized_name)
+                SELECT normalized_name FROM model_folder_names WHERE model_id IN ({marks})""", ids)
+            # Collect affected books once, even when several selected models
+            # appear in the same work. Preserve every other model association.
+            connection.execute(f"""WITH chosen AS (SELECT id FROM models WHERE id IN ({marks}))
+                INSERT INTO book_metadata(book_id,models_auto_suppressed)
+                SELECT id,1 FROM books WHERE
+                    id IN (SELECT book_id FROM book_metadata WHERE folder_model_id IN chosen)
+                    OR id IN (SELECT book_id FROM book_models WHERE model_id IN chosen)
+                    OR library_id IN (SELECT id FROM media_libraries
+                        WHERE default_author_id IN chosen AND media_type='photo')
+                ON CONFLICT(book_id) DO UPDATE SET models_auto_suppressed=1""", ids)
+            connection.execute(f"UPDATE book_metadata SET folder_model_id=NULL WHERE folder_model_id IN ({marks})", ids)
+            connection.execute(f"DELETE FROM book_models WHERE model_id IN ({marks})", ids)
             # A running scan with this former default must discard its stale
             # configuration rather than restore a removed foreign key.
-            connection.execute("""UPDATE media_libraries SET default_author_id=NULL,
-                default_author='',revision=revision+1 WHERE default_author_id=?""", (model_id,))
-            connection.execute("DELETE FROM model_folder_names WHERE model_id=?", (model_id,))
-            connection.execute("DELETE FROM models WHERE id=?", (model_id,))
+            connection.execute(f"""UPDATE media_libraries SET default_author_id=NULL,
+                default_author='',revision=revision+1 WHERE default_author_id IN ({marks})""", ids)
+            connection.execute(f"DELETE FROM model_folder_names WHERE model_id IN ({marks})", ids)
+            connection.execute(f"DELETE FROM models WHERE id IN ({marks})", ids)
             connection.commit()
-            # Only generated avatar files for this model are eligible. Source
-            # media, work covers, and reading state are left in place.
-            for candidate in self.avatars.glob("model-" + model_id + "-*.jpg"):
-                self._discard_avatar(candidate.name)
-        return {"removed": [model_id]}
+            for candidate in self.avatars.glob("model-*.jpg"):
+                if candidate.name.split("-")[1] in selected:
+                    self._discard_avatar(candidate.name)
+        return {"removed": ids}
 
     def _bookmarks(self, connection, book_id=None):
         access, arguments = self._access_sql(connection, visible=book_id is None)
@@ -3240,6 +3503,22 @@ class Library:
                 yield source, len(data), mime, etag
             return
         page = json.loads(book["pages"])[index]
+        if book["format"] == "webdav":
+            mime = IMAGE_TYPES.get(PurePosixPath(page).suffix.lower())
+            if not mime:
+                raise ReaderError("网盘图片类型不受支持。", 422)
+            content = self.webdav.read(book["source_root"], page)
+            with BytesIO(content) as source:
+                try:
+                    with Image.open(source) as image:
+                        if image.format not in ("JPEG", "PNG", "WEBP", "GIF", "AVIF"):
+                            raise ValueError
+                        mime = Image.MIME.get(image.format, mime)
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    raise ReaderError("网盘没有返回有效图片，请检查 WebDAV 代理设置。", 422) from None
+                source.seek(0)
+                yield self._prepare_image_stream(source, len(content), mime)
+            return
         if not management:
             try:
                 optimized = self.transcoding.optimized_image(book, page)
@@ -3332,10 +3611,12 @@ class Library:
         except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, EOFError, NotImplementedError) as error:
             raise ReaderError("无法读取这一页，文件可能已移动或损坏，请重新扫描。", 422) from error
 
-    def cover(self, book_id):
+    def cover(self, book_id, *, remote_cancelled=None):
         with self.cover_lock:
             book = self.book(book_id, internal=True)
-            self._directory_path(book["source_root"])
+            remote = book["format"] == "webdav"
+            if not remote:
+                self._directory_path(book["source_root"])
             if book["cover_source"] == "upload":
                 name = book["cover_file"]
                 if not re.fullmatch(re.escape(book_id) + r"-upload-[a-f0-9]{24}\.jpg", name):
@@ -3347,26 +3628,63 @@ class Library:
             else:
                 page_index = min(max(book["cover_page"], 0), max(0, book["page_count"] - 1))
                 page = json.loads(book["pages"])[page_index]
-                root = self._directory_path(book["source_root"])
-                relative = page if book["format"] == "folder" else book["path"]
-                try:
-                    with self._open_media_file(root, relative) as handle:
-                        info = os.fstat(handle.fileno())
-                        stamp = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
-                except OSError as error:
-                    raise ReaderError("无法读取封面来源，请重新扫描写真库。", 422) from error
+                stamp = "webdav"
+                if not remote:
+                    relative = page if book["format"] == "folder" else book["path"]
+                    try:
+                        with self._open_media_file(book["source_root"], relative) as handle:
+                            info = os.fstat(handle.fileno())
+                            stamp = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+                    except OSError as error:
+                        raise ReaderError("无法读取封面来源，请重新扫描写真库。", 422) from error
                 version = hashlib.sha256((self._cover_version(book) + stamp).encode()).hexdigest()[:24]
                 name = book_id + "-page-" + version + ".jpg"
                 candidate = self.covers / name
                 try:
                     data = candidate.read_bytes()
                 except FileNotFoundError:
-                    with self.open_image(book_id, page_index, width=600) as (source, _length, _mime, _etag):
-                        data = self._thumbnail(source, allow_bmp=book["format"] == "epub")
-                    self._write_cover(name, data)
-                    self._prune_covers(book_id, {name})
-            etag = '"' + hashlib.sha256(data).hexdigest() + '"'
-            return data, "image/jpeg", etag
+                    data = None
+                    if remote:
+                        # Preserve an existing on-disk thumbnail when upgrading
+                        # from the previous whole-book cache key.
+                        legacy = self._cover_version({**book, "cover_signature": book["signature"]})
+                        old_version = hashlib.sha256((legacy + stamp).encode()).hexdigest()[:24]
+                        old_path = self.covers / (book_id + "-page-" + old_version + ".jpg")
+                        if old_path != candidate and old_path.is_file():
+                            os.replace(old_path, candidate)
+                            data = candidate.read_bytes()
+                        remote_lock = self.remote_cover_locks.setdefault(name, threading.Lock())
+                    else:
+                        with self.open_image(book_id, page_index, width=600) as (source, _length, _mime, _etag):
+                            data = self._thumbnail(source, allow_bmp=book["format"] == "epub")
+                        self._write_cover(name, data)
+                        self._prune_covers(book_id, {name})
+        if data is None:
+            # A tile, a montage and a background job may all need the same
+            # image. Serialize this one file only, never network I/O globally.
+            with remote_lock:
+                with self.cover_lock:
+                    current = self.book(book_id, internal=True)
+                    if self._cover_version(current) != self._cover_version(book):
+                        raise ReaderError("封面已更改，请重新加载。", 409)
+                    try:
+                        data = candidate.read_bytes()
+                    except FileNotFoundError:
+                        pass
+                if data is None:
+                    if remote_cancelled and remote_cancelled():
+                        raise ReaderError("封面生成已取消。", 409)
+                    with self.open_image(book_id, page_index) as (source, _length, _mime, _etag):
+                        data = self._thumbnail(source)
+                    with self.cover_lock:
+                        current = self.book(book_id, internal=True)
+                        if self._cover_version(current) != self._cover_version(book):
+                            raise ReaderError("封面已更改，请重新加载。", 409)
+                        if not remote_cancelled or not remote_cancelled():
+                            self._write_cover(name, data)
+                            self._prune_covers(book_id, {name})
+        etag = '"' + hashlib.sha256(data).hexdigest() + '"'
+        return data, "image/jpeg", etag
 
 
 def _private_address(value):
@@ -3937,7 +4255,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
             raise ReaderError("请选择一张图片。")
         if length > MAX_QUERY_BYTES:
             raise ReaderError("搜索图片不能超过 64 MiB。", 413)
-        if not self.library.image_search.snapshot().get("enabled"):
+        if not self.library.image_search.enabled():
             raise ReaderError("图片搜索尚未启用，请联系管理员。", 409)
         if not self.server.image_search_slots.acquire(blocking=False):
             raise ReaderError("图片搜索正在处理其他请求，请稍后重试。", 429)
@@ -3960,25 +4278,25 @@ class ReaderHandler(BaseHTTPRequestHandler):
         finally:
             self.server.image_search_slots.release()
 
-    def query_image(self):
+    def query_image(self, library_ids=None):
         with self.image_search_upload() as length:
             data = self.rfile.read(length)
             if len(data) != length:
                 raise ReaderError("图片上传不完整，请重新选择。")
             user_id = self.library._actor()["id"]
-            result = self.library.image_search.query(data, user_id)
+            result = self.library.image_search.query(data, user_id, library_ids=library_ids)
             # A query can outlive logout, revocation or a hidden-library change.
             # Revalidate the session and visible catalogue before returning it.
             with self.library.auth_lock, closing(self.library.connect()) as connection:
                 self.require_auth()
-                access, parameters = self.library._access_sql(connection, visible=True)
-                if not self.library.image_search.snapshot().get("enabled"):
+                access, parameters = self.library.image_search.query_access(connection, library_ids)
+                if not self.library.image_search.enabled():
                     raise ReaderError("图片搜索已关闭。", 409)
                 matches = []
                 for item in result.get("results", [])[:30]:
                     book_id = item["book_id"]
                     allowed = connection.execute(
-                        f"SELECT 1 FROM books b WHERE b.id=? AND b.active=1 AND {access}",
+                        f"SELECT 1 FROM books b WHERE b.id=? AND {access}",
                         [book_id, *parameters]).fetchone()
                     if not allowed:
                         continue
@@ -4241,7 +4559,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
             if path == "/api/image-search/status":
                 if request.query:
                     raise ReaderError("图片搜索不接受外部路径或查询参数。")
-                self.respond(self.library.image_search.snapshot())
+                self.respond(self.library.image_search.snapshot(include_search_libraries=True))
                 return
             if path == "/api/image-search/activity":
                 if request.query:
@@ -4322,6 +4640,9 @@ class ReaderHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/directories":
                 self.respond(self.library.directories(query.get("path", [None])[0]))
+                return
+            if path in ("/api/webdav", "/api/storage"):
+                self.respond(self.library.webdav.inventory(details=path == "/api/storage"))
                 return
             if path == "/api/library":
                 self.respond(self.library.listing(query.get("library_id", [None])[0]))
@@ -4517,6 +4838,12 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return
         if path not in ("/api/register", "/api/login", "/api/logout"):
             self.require_auth()
+        if path == "/api/webdav":
+            self.library.require_admin()
+            if request.query:
+                raise ReaderError("请通过表单提交网盘设置。")
+            self.respond(self.library.webdav.manage(self.read_body()))
+            return
         if path == "/api/network-settings":
             self.library.require_admin()
             if request.query:
@@ -4569,9 +4896,10 @@ class ReaderHandler(BaseHTTPRequestHandler):
             self.library.image_search.wake.set()
             return
         if path == "/api/image-search/query":
-            if urlsplit(self.path).query:
-                raise ReaderError("图片搜索不接受外部路径或查询参数。")
-            self.query_image()
+            query = urlsplit(self.path).query
+            if query and not re.fullmatch(r"library_ids=[0-9a-f]{24}(?:,[0-9a-f]{24})*", query):
+                raise ReaderError("图片搜索仅接受有效的媒体库编号。")
+            self.query_image(query.removeprefix("library_ids=").split(",") if query else None)
             return
         if path == "/api/image-search/retry":
             self.library.require_admin()
@@ -4602,6 +4930,10 @@ class ReaderHandler(BaseHTTPRequestHandler):
             if request.query:
                 raise ReaderError("媒体库排序不接受查询参数。")
             self.respond(self.library.order_libraries(self.read_body(4 * MAX_BODY_BYTES)))
+            return
+        if path == "/api/models/batch":
+            self.library.require_permission("manage_models")
+            self.respond(self.library.batch_models(self.read_body(2 * MAX_BODY_BYTES)))
             return
         if re.fullmatch(r"/api/books/[a-f0-9]{24}/metadata", path):
             maximum = MAX_METADATA_BODY_BYTES

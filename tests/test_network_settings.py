@@ -169,6 +169,7 @@ class NetworkHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200, data)
         self.assertTrue(data["share_listening"])
         self.assertEqual(SHARE_STATIC, {"/share-reader.js", "/share-reader.css", "/share-crypto.js",
+                                      "/share-field.js", "/share-field.css",
                                       "/styles.css", "/reader-model.js", "/vendor/noble-gcm.js",
                                       "/gravelle-icon.png", "/gravelle-wordmark.svg"})
         for path in SHARE_STATIC:

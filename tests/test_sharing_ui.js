@@ -489,6 +489,9 @@ test('failed or stale network configuration cannot create a share or copy a priv
 
 test('anonymous document has no account app or external scripts, and never stores credentials', () => {
   const html = fs.readFileSync(require.resolve('../static/share.html'), 'utf8'); const js = fs.readFileSync(require.resolve('../static/share-reader.js'), 'utf8'); const css = fs.readFileSync(require.resolve('../static/sharing-ui.css'), 'utf8');
+  assert.ok(!html.includes('/account-menu.'));
+  assert.ok(html.includes('/share-field.css') && html.includes('/share-field.js'));
+  assert.ok(html.indexOf('/share-field.js') < html.indexOf('/share-reader.js'));
   assert.ok(!html.includes('/app.js')); assert.ok(!html.includes('https://')); assert.match(html, /no-referrer/); assert.ok(html.indexOf('/vendor/noble-gcm.js') < html.indexOf('/share-crypto.js'));
   assert.ok(!html.includes('class="share-eyebrow"')); assert.ok(!js.includes('无需账号，输入分享者提供的密码即可阅读。'));
   assert.ok(!js.includes('localStorage')); assert.match(js, /sessionStorage\.setItem\(storageKey, String\(page\)\)/);
@@ -508,45 +511,57 @@ function loaded(f, index, width = 600, height = 900) {
 function keyboard(f, key, extra = {}) { return f.doc.handlers.get('keydown')({ key, target: f.get('share-viewport'), preventDefault() {}, ...extra }); }
 
 test('guest defaults and saved choices are sanitized independently of account preferences', () => {
-  assert.deepEqual(Reader.readingPrefs({ mode: 'bad', direction: 'bad', fit: 'bad', theme: 'bad', password: 'not copied' }, { reading_mode: 'double', reading_direction: 'rtl' }), { mode: 'double', direction: 'rtl', fit: 'height', theme: 'dark', coverAlone: true, offset: false });
+  assert.deepEqual(Reader.readingPrefs({ mode: 'bad', direction: 'bad', fit: 'bad', theme: 'bad', password: 'not copied' }, { reading_mode: 'double', reading_direction: 'rtl' }), { mode: 'double', direction: 'rtl', fit: 'height', theme: 'dark', coverAlone: true, offset: true });
+  assert.equal(Reader.readingPrefs({ offset: false }).offset, false);
   const prefs = Reader.readingPrefs({ mode: 'webtoon', direction: 'ttb', fit: 'width', theme: 'light', coverAlone: false, offset: true });
   assert.equal(prefs.mode, 'webtoon'); assert.equal(prefs.coverAlone, false); assert.equal(prefs.offset, true);
 });
 
 test('guest toolbar discloses spread settings and Escape closes them without exiting', async () => {
-  const f = fixture();
+  const storage = new Map();
+  const f = fixture({ storage });
   await f.reader.start();
+  assert.equal(f.get('share-cover-alone').checked, true);
+  assert.equal(f.get('share-spread-offset').checked, true);
   const trigger = f.get('share-menu-toggle'), menu = f.get('share-menu');
   trigger.emit('click');
   assert.equal(menu.hidden, false);
   assert.equal(trigger.getAttribute('aria-expanded'), 'true');
   assert.equal(f.doc.activeElement, f.get('share-cover-alone'));
   f.get('share-cover-alone').emit('change', { target: { checked: false } });
-  f.get('share-spread-offset').emit('change', { target: { checked: true } });
+  f.get('share-spread-offset').emit('change', { target: { checked: false } });
   const saved = JSON.parse(f.win.sessionStorage.getItem('gravelle-share-prefs:' + token));
   assert.equal(saved.coverAlone, false);
-  assert.equal(saved.offset, true);
+  assert.equal(saved.offset, false);
   assert.equal(menu.hidden, false);
   keyboard(f, 'Escape', { target: f.get('share-spread-offset') });
   assert.equal(menu.hidden, true);
   assert.equal(trigger.getAttribute('aria-expanded'), 'false');
   assert.equal(f.doc.activeElement, trigger);
   assert.equal(f.get('share-reader').hidden, false);
+  const reopened = fixture({ storage });
+  await reopened.reader.start();
+  assert.equal(reopened.get('share-cover-alone').checked, false);
+  assert.equal(reopened.get('share-spread-offset').checked, false);
+  f.reader.reset();
+  reopened.reader.reset();
 });
 
 test('double spreads preserve the cover and reverse the physical pair for RTL with logical navigation', async () => {
   const f = fixture({ responder(url) { if (url.endsWith('/manifest')) return response({ ...access, manifest: { ...access.manifest, reading_mode: 'double', reading_direction: 'rtl', page_count: 6 } }); } });
   await f.reader.start(); assert.equal(f.get('share-image-host').children.length, 1); loaded(f);
   await f.get('share-next').emit('click'); await tick();
-  assert.deepEqual(f.get('share-image-host').children.map(node => node.alt), ['<Photo title> · 第 3 页', '<Photo title> · 第 2 页']);
-  assert.equal(f.get('share-page-number').value, 2); assert.equal(f.get('share-page-slider').dir, 'rtl');
-  await f.get('share-tap-previous').emit('click'); await tick(); assert.equal(f.get('share-page-number').value, 4);
-  await f.get('share-tap-next').emit('click'); await tick(); assert.equal(f.get('share-page-number').value, 2);
+  assert.deepEqual(f.get('share-image-host').children.map(node => node.alt), ['<Photo title> · 第 2 页']);
+  await f.get('share-next').emit('click'); await tick();
+  assert.deepEqual(f.get('share-image-host').children.map(node => node.alt), ['<Photo title> · 第 4 页', '<Photo title> · 第 3 页']);
+  assert.equal(f.get('share-page-number').value, 3); assert.equal(f.get('share-page-slider').dir, 'rtl');
+  await f.get('share-tap-previous').emit('click'); await tick(); assert.equal(f.get('share-page-number').value, 5);
+  await f.get('share-tap-next').emit('click'); await tick(); assert.equal(f.get('share-page-number').value, 3);
   assert.ok(f.requests.every(item => !item.url.includes('/api/books') && !item.url.includes('/api/session'))); f.reader.reset();
 });
 
 test('discovered wide pages stand alone and rapid resizes keep the requested double preference', async () => {
-  const storage = new Map([['gravelle-share-prefs:' + token, JSON.stringify({ mode: 'double' })]]);
+  const storage = new Map([['gravelle-share-prefs:' + token, JSON.stringify({ mode: 'double', offset: false })]]);
   const f = fixture({ storage }); await f.reader.start(); await f.get('share-next').emit('click'); await tick();
   assert.equal(f.get('share-image-host').children.length, 2); loaded(f, undefined, 1400, 900); await tick();
   assert.equal(f.get('share-image-host').children.length, 1);

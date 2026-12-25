@@ -1,25 +1,96 @@
 import React, { useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
+import { RiArrowRightSLine } from '@remixicon/react';
+import { LinkButton } from '@/components/base/buttons/link-button';
+import { mirrorProperty, mountSwitch, mountToggleVisual } from './toggles';
 import { CheckboxGlyph } from '@/components/base/checkbox/checkbox-glyph';
+import { NumberField } from '@/components/base/number-field/number-field';
+import { I18nProvider } from 'react-aria-components';
 import { Pagination } from '@/components/base/pagination/pagination';
 import { SearchField } from '@/components/base/search-field/search-field';
 import { SegmentedControl, SegmentedControlItem } from '@/components/base/segmented-control/segmented-control';
 import { Tab, TabList, Tabs } from '@/components/base/tabs/tabs';
 import { toast, Toaster } from '@/components/base/toast/toast';
+import { mountTextField, unmountTextField } from './text-fields';
+import { mountDatePicker, mountFileUpload } from './special-fields';
+import { openAccountPage } from '@/components/application/team-settings/account-page';
+import { createActionButton, mountActionButtons } from './action-buttons';
+import { mountModelPicker } from './model-picker';
 
-// Keep the form input as the source of truth for the existing DOM form and route handlers.
-function mirrorProperty(input, name, update) {
-  const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, name);
-  Object.defineProperty(input, name, {
-    configurable: true,
-    get() { return get.call(this); },
-    set(value) {
-      const previous = get.call(this);
-      set.call(this, value);
-      if (previous !== get.call(this)) update();
-    },
-  });
+// The detail view replaces its DOM on refresh. Clone the stateless BoardUI link
+// and reuse the same library icons as the sidebar and library list.
+let libraryLinkTemplate;
+function createLibraryLink(name, icon) {
+  if (!libraryLinkTemplate) {
+    const fragment = document.createDocumentFragment();
+    const root = createRoot(fragment);
+    flushSync(() => root.render(
+      <LinkButton size="small" trailingIcon={RiArrowRightSLine} data-board-button="link"
+        className="board-action detail-library-link rounded-lg whitespace-normal motion-reduce:transition-none">
+        {''}
+      </LinkButton>,
+    ));
+    libraryLinkTemplate = fragment.firstElementChild.cloneNode(true);
+    root.unmount();
+  }
+  const link = libraryLinkTemplate.cloneNode(true);
+  link.querySelector('span').textContent = name;
+  link.prepend(icon);
+  link.title = name;
+  return link;
+}
+
+// The settings controllers still own their numeric values and validity checks.
+// Keep their native number control off the form. Only the BoardUI field is
+// interactive, so submitting, tabbing and clicking a label all use one input.
+function mountNumberField(input, label) {
+  const host = document.createElement('div');
+  host.className = 'board-field-host board-number-host';
+  input.replaceWith(host);
+  const root = createRoot(host);
+  const step = Number(input.step) || 1;
+  const formatOptions = { useGrouping: false, maximumFractionDigits: step < 1 ? 1 : 0 };
+  let writing = false;
+  const render = () => {
+    if (writing) return;
+    root.render(
+      <I18nProvider locale="zh-CN">
+        <NumberField id={input.id || undefined} aria-label={input.getAttribute('aria-label') || label}
+          fieldClassName="board-field-shell" isWheelDisabled commitBehavior="validate" validationBehavior="native"
+          value={input.valueAsNumber} step={step} formatOptions={formatOptions}
+          minValue={input.min === '' ? undefined : Number(input.min)}
+          maxValue={input.max === '' ? undefined : Number(input.max)}
+          isRequired={input.required} isDisabled={input.disabled}
+          isInvalid={input.validity.valid ? false : undefined}
+          onChange={commit} />
+      </I18nProvider>,
+    );
+  };
+  // Typing must update live settings immediately. Steppers and keyboard
+  // increments commit through React Aria without a native input event.
+  function sync(value) {
+    writing = true;
+    try { input.value = value; } finally { writing = false; }
+    input.dispatchEvent(new Event('input'));
+  }
+  function commit(value) {
+    const next = Number.isFinite(value) ? String(value) : '';
+    if (input.value !== next) {
+      sync(next);
+      host.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    input.dispatchEvent(new Event('change'));
+    render();
+  }
+  for (const name of ['value', 'disabled', 'max', 'required']) mirrorProperty(input, name, render);
+  flushSync(render);
+  const field = host.querySelector('input');
+  field.addEventListener('input', () => sync(field.value));
+  field.addEventListener('blur', () => input.dispatchEvent(new Event('blur')));
+  input.setCustomValidity = message => field.setCustomValidity(message);
+  input.reportValidity = () => field.reportValidity();
+  return () => root.unmount();
 }
 
 function mountSearch(input) {
@@ -142,75 +213,8 @@ function mountTabs(container, { showIndicator } = {}) {
   flushSync(render);
 }
 
-function mountToggle(input, { scope, control = 'checkbox' } = {}) {
-  if (input.dataset.boardToggle) return;
-  const fallback = input.nextElementSibling?.matches('.profile-visibility-check') ? input.nextElementSibling : null;
-  const host = document.createElement('span');
-  host.className = control === 'switch' ? 'visibility-switch' : 'board-toggle-host';
-  host.setAttribute('aria-hidden', 'true');
-  input.after(host);
-  input.dataset.boardToggle = 'true';
-  if (control === 'switch') input.classList.add('visibility-input');
-  if (fallback) fallback.dataset.boardSource = 'toggle';
-  const root = createRoot(host);
-  const controller = new AbortController();
-  const signal = controller.signal;
-  let previousState;
-  const render = () => {
-    if (signal.aborted) return;
-    const state = {
-      isSelected: input.checked,
-      isDisabled: input.disabled,
-      isFocusVisible: input.matches(':focus-visible'),
-      isIndeterminate: input.indeterminate,
-      isHovered: input.closest('label')?.matches(':hover') ?? false,
-    };
-    if (previousState && Object.keys(state).every(key => state[key] === previousState[key])) return;
-    previousState = state;
-    root.render(control === 'switch' ? null : <CheckboxGlyph state={state} />);
-  };
-  mirrorProperty(input, 'checked', render);
-  mirrorProperty(input, 'indeterminate', render);
-  const observer = new MutationObserver(render);
-  observer.observe(input, { attributes: true, attributeFilter: ['disabled', 'checked'] });
-  for (const event of ['change', 'focus', 'blur']) input.addEventListener(event, render, { signal });
-  const label = input.closest('label');
-  for (const event of ['pointerenter', 'pointerleave']) label?.addEventListener(event, render, { signal });
-  input.form?.addEventListener('reset', () => queueMicrotask(render), { signal });
-  if (scope) cleanupToggleOnRemoval(scope, host, () => {
-    controller.abort();
-    observer.disconnect();
-    root.unmount();
-    host.remove();
-    delete input.dataset.boardToggle;
-    if (control === 'switch') input.classList.remove('visibility-input');
-    delete input.checked;
-    delete input.indeterminate;
-    if (fallback) delete fallback.dataset.boardSource;
-  });
-  render();
-}
-
-const toggleScopes = new WeakMap();
-function cleanupToggleOnRemoval(scope, host, cleanup) {
-  if (toggleScopes.has(scope)) {
-    toggleScopes.get(scope).set(host, cleanup);
-    return;
-  }
-  const toggles = new Map([[host, cleanup]]);
-  toggleScopes.set(scope, toggles);
-  new MutationObserver(records => {
-    for (const { removedNodes } of records) {
-      for (const removed of removedNodes) {
-        if (removed.nodeType !== Node.ELEMENT_NODE) continue;
-        for (const toggle of [removed, ...removed.querySelectorAll('.board-toggle-host')]) {
-          if (scope.contains(toggle) || !toggles.has(toggle)) continue;
-          toggles.get(toggle)();
-          toggles.delete(toggle);
-        }
-      }
-    }
-  }).observe(scope, { childList: true, subtree: true });
+function mountToggle(input, options) {
+  mountToggleVisual(input, CheckboxGlyph, options);
 }
 
 function mountDuration(container, labelId, onChange) {
@@ -284,4 +288,4 @@ function showToast(host, message) {
   activeToast = toast(String(message));
 }
 
-export const boardControls = { mountSearch, mountTabs, mountToggle, mountDuration, renderPagination, showToast };
+export const boardControls = { openAccountPage, createActionButton, createLibraryLink, mountActionButtons, mountDatePicker, mountFileUpload, mountTextField, unmountTextField, mountNumberField, mountSearch, mountModelPicker, mountTabs, mountToggle, mountSwitch, mountDuration, renderPagination, showToast };

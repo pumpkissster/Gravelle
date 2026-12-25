@@ -247,6 +247,44 @@ class ImageSearchAPITests(unittest.TestCase):
         self.assertIn(self.secret_book["id"], {item["book"]["id"] for item in administrator["results"]})
         self.assertEqual(self.hash_sources(), self.source_hashes)
 
+    def test_query_scope_is_per_request_and_intersects_visible_indexed_libraries(self):
+        self.enable_index()
+        a, b = self.visible["id"], self.private["id"]
+        endpoint = "/api/image-search/query?library_ids="
+
+        def options(actor="admin"):
+            status, payload, _ = self.request("/api/image-search/status", actor=actor)
+            self.assertEqual(status, 200)
+            if actor == "child":
+                self.assert_private_absent(payload)
+                self.assertNotIn("library_ids", payload)
+            for item in payload["search_libraries"]:
+                self.assertEqual(set(item), {"id", "name", "media_type"})
+            return {item["id"] for item in payload["search_libraries"]}
+
+        def matches(selection, actor="admin"):
+            status, payload, _ = self.query(path=endpoint + selection, actor=actor)
+            self.assertEqual(status, 200, payload)
+            return {item["book"]["library_id"] for item in payload["results"]}
+
+        self.assertEqual(options(), {a, b})
+        self.assertEqual(options("child"), {a})
+        self.assertEqual(matches(b), {b})
+        self.assertEqual(matches(a + "," + b), {a, b})
+        self.assertEqual(matches(b, "child"), set())
+        self.assertEqual(matches(a + "," + b, "child"), {a})
+        self.assertEqual(matches("0" * 24), set())
+        self.assertIsNone(self.app.image_search.snapshot()["library_ids"])
+        self.assertEqual({item["book"]["library_id"] for item in self.query()[1]["results"]}, {a, b})
+        self.assertEqual(self.request("/api/my-libraries", {"visible_library_ids": [a]})[0], 200)
+        self.assertEqual(options(), {a})
+        self.assertEqual(matches(b), set())
+        self.assertEqual(self.request("/api/image-search/settings", {"library_ids": [b]})[0], 200)
+        self.assertEqual(options("child"), set())
+        self.assertEqual(matches(a, "child"), set())
+        for invalid in ("", "anything", a + ",", a + "&url=outside", a + "&library_ids=" + b):
+            self.assertEqual(self.query(path=endpoint + invalid)[0], 400)
+
     def test_resized_recompressed_query_finds_the_original_without_retaining_upload(self):
         self.enable_index()
         with Image.open(BytesIO(self.query_image)) as original:

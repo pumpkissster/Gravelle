@@ -28,14 +28,19 @@
     const fail = (message, field) => { const error = new Error(message); error.field = field; throw error; };
     const username = String(values.username || '').trim();
     if (username.length < 2 || username.length > 40) fail('用户名需要 2–40 个字符。', 'username');
-    const password = String(values.password || '');
-    if (!password && values.password_confirm) fail('请先输入新密码。', 'password');
-    if (creating && !password) fail('请为新用户设置密码。', 'password');
-    if (password && (password.length < 8 || password.length > 256)) fail('密码需要 8–256 个字符。', 'password');
-    if (password && password !== String(values.password_confirm || '')) fail('两次输入的密码不一致。', 'password-confirm');
+    const password = managedPassword(values, creating);
     const knownIds = new Map(libraries.map(library => [String(library.id), library.id]));
     const library_ids = [...new Set((values.library_ids || []).map(String))].filter(id => knownIds.has(id)).map(id => knownIds.get(id));
     return { username, enabled: values.enabled !== false, library_ids, ...(password ? { password } : {}) };
+  }
+  function managedPassword(values, required = false) {
+    const fail = (message, field) => { const error = new Error(message); error.field = field; throw error; };
+    const password = String(values.password || '');
+    if (!password && values.password_confirm) fail('请先输入新密码。', 'password');
+    if (required && !password) fail('请设置密码。', 'password');
+    if (password && (password.length < 8 || password.length > 256)) fail('密码需要 8–256 个字符。', 'password');
+    if (password && password !== String(values.password_confirm || '')) fail('两次输入的密码不一致。', 'password-confirm');
+    return password;
   }
   function visibilityPayload(selected, libraries = []) {
     const knownIds = new Map(libraries.map(library => [String(library.id), library.id]));
@@ -57,12 +62,18 @@
     const fail = (message, field) => { const error = new Error(message); error.field = field; throw error; };
     const username = String(values.username || '').trim();
     if (username.length < 2 || username.length > 40) fail('用户名需要 2–40 个字符。', 'username');
-    const password = String(values.password || ''); const current = String(values.current_password || ''); const confirm = String(values.password_confirm || '');
-    if (!password && (current || confirm)) fail('请先输入新密码。', 'password');
-    if (password && (password.length < 8 || password.length > 256)) fail('密码需要 8–256 个字符。', 'password');
-    if (password && !current) fail('修改密码时，请输入当前密码。', 'current-password');
-    if (password && password !== confirm) fail('两次输入的新密码不一致。', 'password-confirm');
-    return { username, ...avatar, ...(password ? { password, current_password: current } : {}) };
+    const changingPassword = values.password || values.current_password || values.password_confirm;
+    return { username, ...avatar, ...(changingPassword ? passwordPayload(values) : {}) };
+  }
+  function passwordPayload(values) {
+    const fail = (message, field) => { const error = new Error(message); error.field = field; throw error; };
+    const password = String(values.password || '');
+    const current = String(values.current_password || '');
+    if (!password) fail('请先输入新密码。', 'password');
+    if (password.length < 8 || password.length > 256) fail('密码需要 8–256 个字符。', 'password');
+    if (!current) fail('修改密码时，请输入当前密码。', 'current-password');
+    if (password !== String(values.password_confirm || '')) fail('两次输入的新密码不一致。', 'password-confirm');
+    return { password, current_password: current };
   }
   async function saveChanges({ profile, visibility, saveProfile, saveVisibility, onProfileSaved = () => {}, onVisibilitySaved = () => {} }) {
     let profileSaved = false; let visibilitySaved = false;
@@ -72,5 +83,5 @@
       return { profileSaved, visibilitySaved };
     } catch (error) { error.profileSaved = profileSaved; error.visibilitySaved = visibilitySaved; throw error; }
   }
-  return { isAdmin, can, storageKey, readPreference, canManage, payload, visibilityPayload, readingDirection, profilePayload, saveChanges };
+  return { isAdmin, can, storageKey, readPreference, canManage, payload, managedPassword, visibilityPayload, readingDirection, profilePayload, passwordPayload, saveChanges };
 });

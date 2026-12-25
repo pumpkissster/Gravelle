@@ -20,6 +20,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageOps
 from transcoding import catalogue_visibility
+from webdav_storage import COVER_SIGNATURE_SQL
 
 
 WIDTH, HEIGHT = 960, 480
@@ -50,6 +51,7 @@ class LibraryCoverManager:
         self.stop_event = threading.Event()
         self.thread = None
         self.pending = set()
+        self.webdav_queue = {}
         self._last_prune = 0
         self.random = secrets.SystemRandom()
         self.root = library.data / "library-covers"
@@ -121,7 +123,7 @@ class LibraryCoverManager:
                 return {}
             extra = " AND b.id IN (" + ",".join("?" for _ in selected) + ")"
             arguments.extend(selected)
-        rows = connection.execute(f"""SELECT b.id,b.signature,
+        rows = connection.execute(f"""SELECT b.id,{COVER_SIGNATURE_SQL} AS signature,
             COALESCE(m.cover_source,'page') AS cover_source, COALESCE(m.cover_page,0) AS cover_page,
             COALESCE(m.cover_file,'') AS cover_file, COALESCE(m.cover_revision,0) AS cover_revision
             FROM books b LEFT JOIN book_metadata m ON m.book_id=b.id
@@ -319,10 +321,66 @@ class LibraryCoverManager:
     def _cancelled(self):
         return self.stop_event.is_set() or self.library.stop_event.is_set()
 
+    def queue_webdav(self, library_id, revision, book_ids):
+        with self.lock:
+            if book_ids and not self._cancelled():
+                self.webdav_queue[library_id] = (revision, iter(book_ids))
+                self.wake.set()
+            else:
+                self.webdav_queue.pop(library_id, None)
+
+    def cancel_webdav(self):
+        with self.lock:
+            self.webdav_queue.clear()
+
+    def _precache_one(self):
+        # Only the existing cover worker calls this. Always give visible
+        # library montages priority over the next speculative download.
+        with self.lock:
+            if not self.webdav_queue or self.pending or self._cancelled():
+                return False
+            library_id = next(iter(self.webdav_queue))
+            job = self.webdav_queue[library_id]
+            revision, items = job
+            book_id = next(items, None)
+            if book_id is None:
+                del self.webdav_queue[library_id]
+                return True
+
+        with closing(self.library.connect()) as db:
+            def cancelled():
+                if self._cancelled() or self.webdav_queue.get(library_id) is not job:
+                    return True
+                return not db.execute("""SELECT 1 FROM media_libraries
+                    WHERE id=? AND revision=? AND webdav_precache=1""", (library_id, revision)).fetchone()
+
+            if cancelled():
+                with self.lock:
+                    if self.webdav_queue.get(library_id) is job:
+                        del self.webdav_queue[library_id]
+                return True
+            if not db.execute("""SELECT 1 FROM books b LEFT JOIN book_metadata m ON m.book_id=b.id
+                    WHERE b.id=? AND b.library_id=? AND b.active=1 AND b.removed=0
+                    AND b.format='webdav' AND COALESCE(m.cover_source,'page')='page'""",
+                    (book_id, library_id)).fetchone():
+                return True
+            try:
+                with self.library.task_scheduler.slot(resource="library-covers", cancel=cancelled) as acquired:
+                    if acquired and not cancelled():
+                        self.library.cover(book_id, remote_cancelled=cancelled)
+            except (self.error_type, OSError):
+                # Avoid retrying every single original on a disconnected drive.
+                if not cancelled():
+                    logging.getLogger("sumi").warning("Remote cover prefetch paused for library %s", library_id)
+                    with self.lock:
+                        if self.webdav_queue.get(library_id) is job:
+                            del self.webdav_queue[library_id]
+        return True
+
     def _loop(self):
         while not self._cancelled():
             try:
-                if self.run_once():
+                if self.run_once() or self._precache_one():
                     continue
             except Exception as error:
                 logging.getLogger("sumi").warning("Library cover task failed (%s)", type(error).__name__)
@@ -386,6 +444,11 @@ class LibraryCoverManager:
                     if not acquired:
                         return not self._cancelled()
                     for book_id in selected:
+                        if probe.execute("SELECT 1 FROM books WHERE id=? AND format='webdav'", (book_id,)).fetchone():
+                            if cancelled():
+                                return not self._cancelled()
+                            covers.append(self.library.cover(book_id, remote_cancelled=cancelled)[0])
+                            continue
                         # The cover lock comes first; explicit combined cache
                         # cleanup can invalidate this generation before another
                         # book thumbnail is generated. The probe is autocommit.

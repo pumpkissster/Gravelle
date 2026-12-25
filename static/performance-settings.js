@@ -98,10 +98,12 @@
   const initialServerState = () => ({ value: 1, scanValue: 300, scanSupported: false, loaded: false, loading: false, saving: false, error: '', message: '', scanError: '', scanMessage: '', request: null });
   let serverState = initialServerState();
   let renderedPanel = null;
+  const numberFields = [];
   let serverControls = null;
   function resetServer() {
     serverEpoch += 1;
     serverState = initialServerState();
+    for (const unmount of numberFields.splice(0)) unmount();
     renderedPanel?.replaceChildren();
     renderedPanel = null; serverControls = null;
   }
@@ -258,7 +260,13 @@
     panel.replaceChildren();
     panel.className = 'performance-settings-page';
     renderedPanel = panel;
-    const make = (tag, text, className) => { const element = document.createElement(tag); if (text) element.textContent = text; if (className) element.className = className; return element; };
+    const make = (tag, text, className) => {
+      if (tag === 'button') {
+        const action = serverAPI?.createActionButton?.(className, text);
+        if (action) return action;
+      }
+      const element = document.createElement(tag); if (text) element.textContent = text; if (className) element.className = className; return element;
+    };
     if (isServerAdmin()) {
       const group = make('section', '', 'settings-panel performance-server-settings');
       group.append(make('h2', '后台任务'));
@@ -280,7 +288,7 @@
       const scanGroup = make('section', '', 'settings-panel performance-server-settings');
       scanGroup.hidden = true; scanGroup.append(make('h2', '自动扫描'));
       const scanForm = make('form', '', 'setting-row performance-row performance-task-row'); scanForm.id = 'performance-scan-form';
-      const scanLabel = make('label'); scanLabel.htmlFor = 'performance-scanIntervalSeconds'; scanLabel.append(make('strong', '自动扫描间隔（秒）'), make('small', '0 关闭定时扫描，保存后生效'));
+      const scanLabel = make('label'); scanLabel.htmlFor = 'performance-scanIntervalSeconds'; scanLabel.append(make('strong', '自动扫描间隔（秒）'), make('small', '0 关闭全局定时扫描。单独设定频率的网盘仍按各自的间隔扫描。'));
       const scanActions = make('div', '', 'performance-task-actions');
       const scanInput = make('input'); scanInput.type = 'number'; scanInput.id = 'performance-scanIntervalSeconds'; scanInput.min = 0; scanInput.max = MAX_SCAN_INTERVAL_SECONDS; scanInput.step = 1; scanInput.required = true; scanInput.value = serverState.scanValue; scanInput.setAttribute('aria-label', '自动扫描间隔（秒）');
       const scanSave = make('button', '保存', 'button button-primary'); scanSave.type = 'submit';
@@ -318,6 +326,11 @@
     });
     device.append(make('p', '按图片像素估算浏览器解码占用，优先释放较远页面；当前页可能超过预算。不清理浏览器网络缓存。', 'performance-note'));
     panel.append(device);
+    if (serverAPI?.mountNumberField) {
+      for (const input of panel.querySelectorAll('input[type="number"]')) {
+        numberFields.push(serverAPI.mountNumberField(input));
+      }
+    }
     renderServerState(); if (isServerAdmin()) loadServer();
   }
   return { defaults, normalize, paginate, catalogWindow, createQueue, createCache, decodedImageBytes, get: () => ({ ...settings }), update, setUser, configureServer, loadCover, render };

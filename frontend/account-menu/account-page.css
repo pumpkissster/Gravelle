@@ -1,0 +1,140 @@
+/* BoardUI account settings live in a native dialog alongside the app's other dialogs. */
+.settings-dialog.account-dialog {
+  --spacing: 4px;
+  --font-sans: var(--sans);
+  /* The reader uses a 14px root. Keep the template’s type scale inside the dialog. */
+  --text-title-3-semibold: 18px;
+  --text-headline-semibold: 16px;
+  --text-body-regular: 14px;
+  --text-body-medium: 14px;
+  --text-body-2-regular: 13px;
+  --text-body-2-medium: 13px;
+  --color-text-primary: var(--ink);
+  --color-text-secondary: var(--muted);
+  --color-text-tertiary: var(--muted);
+  --color-text-error-primary: var(--text-danger);
+  --color-foreground-icon-secondary: var(--muted);
+  --color-background-primary-default: var(--surface);
+  --color-background-secondary-default: color-mix(in srgb, var(--board-hover) 72%, var(--paper));
+  --color-background-tertiary-default: var(--surface);
+  --color-separator-border: var(--line);
+  --color-border-button-default: var(--line);
+  --color-border-button-hover: var(--board-border-hover);
+  --color-border-button-active: var(--board-focus);
+  --color-border-checkbox-default: var(--board-border-hover);
+  --color-border-checkbox-hover: var(--board-focus);
+  --color-border-focus-ring: var(--board-focus);
+  --color-border-error-default: var(--text-danger);
+  --color-accent-400: var(--accent);
+  --color-accent-500: var(--board-primary-top);
+  --color-accent-600: var(--board-primary-bottom);
+  --color-button-ghost-background: transparent;
+  --color-button-ghost-disabled: transparent;
+  --color-button-ghost-foreground: var(--ink);
+  --color-button-ghost-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --color-button-ghost-active: color-mix(in srgb, var(--ink) 10%, transparent);
+  --color-button-ghost-disabled-foreground: var(--board-disabled-ink);
+  --color-notification-error-foreground: var(--text-danger);
+  --color-chart-8-active: var(--text-warning);
+  --account-inset: 24px;
+  --account-height: min(90dvh, calc(100dvh - 24px));
+  width: min(700px, calc(100% - 24px));
+  max-width: none;
+  max-height: var(--account-height);
+  padding: 0;
+  overflow: hidden;
+}
+.settings-dialog.account-password-dialog { width: min(460px, calc(100% - 24px)); }
+.account-dialog :is(form, .account-picker) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--account-height) - 2px);
+}
+.account-dialog :is(form, .account-picker) > :is(header, footer) {
+  padding: 16px var(--account-inset);
+}
+.account-dialog .account-scroll {
+  padding: 20px var(--account-inset);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  scroll-padding-block: 24px;
+}
+.account-dialog :is(h2, h3, p) { margin: 0; }
+.account-dialog .border-b { border-bottom-style: solid; }
+.account-dialog .border-t { border-top-style: solid; }
+.account-dialog .border { border-style: solid; }
+.account-dialog svg:not([fill="none"]) { fill: currentColor; stroke: none; }
+.account-dialog .button.board-action[data-board-button="ghost"] { border: 0; }
+.account-dialog header .button.board-action {
+  inline-size: var(--board-control-height);
+  padding: 0;
+}
+.account-dialog .account-scroll .button.board-action { padding-inline: 8px; gap: 4px; }
+.account-dialog .account-error { color: var(--text-danger); overflow-wrap: anywhere; }
+.account-dialog footer .account-error { flex: 1 1 180px; }
+.account-dialog footer .account-error:empty { display: none; }
+.account-dialog #user-delete { margin-inline-end: auto; }
+.account-dialog #user-error { flex-basis: 100%; }
+.account-dialog .board-field-host { --color-background-tertiary-error: var(--board-input); }
+.account-dialog .account-photo[data-dragging] { background: var(--accent-soft); }
+:is(#profile-dialog, #user-dialog) .account-scroll .account-library-summary.board-action {
+  height: auto;
+  min-height: 52px;
+  border-radius: inherit;
+  padding-inline: 8px 12px;
+  color: var(--muted);
+}
+.account-library-summary > span { flex: 1; justify-content: space-between; gap: 8px; }
+.account-library-summary:hover > span > span:last-child, .account-library-summary:hover > svg { color: var(--text-accent); }
+.settings-dialog.account-library-dialog {
+  width: min(600px, calc(100% - 24px));
+  --color-background-tertiary-hover: var(--line);
+  --color-segmented-control-background: var(--color-background-secondary-default);
+  --color-segmented-control-selected-background: var(--board-raised);
+}
+/* Keep the filter and confirmation controls in place when the result count changes. */
+.account-picker { height: calc(268px + var(--library-rows) * 58px); }
+.account-picker-tools { padding: 16px var(--account-inset) 8px; }
+.account-picker-types button { min-block-size: calc(var(--board-control-height) - 8px); }
+.account-picker-types button[data-selected] { color: var(--text-accent); }
+.account-picker .account-scroll { flex: 1; padding-block: 0 16px; }
+.account-picker .account-scroll [role="status"] > span { background-color: var(--color-background-secondary-default); }
+.account-picker .board-search-field { --color-foreground-icon-tertiary: var(--muted); }
+.account-libraries > div { overflow-wrap: anywhere; }
+.account-switch::after { content: ""; position: absolute; inset: 0; }
+.account-libraries > div:has(label[data-hovered]) > span { color: var(--text-accent); background: var(--accent-soft); }
+.account-libraries > div:has(label[data-hovered]) > span svg { color: inherit; }
+@media (max-width: 400px) {
+  .account-dialog #user-form footer { gap: 8px; }
+  .account-dialog #user-form footer .board-action { padding-inline: 4px; }
+  .account-dialog .account-picker footer { gap: 8px; }
+  :is(#my-libraries-dialog, #user-libraries-dialog) .account-picker footer .board-action { padding-inline: 6px; }
+  :is(#my-libraries-dialog, #user-libraries-dialog) .account-picker-tools .board-action { padding-inline: 4px; }
+}
+@container (width < 288px) {
+  .account-dialog .account-photo { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .account-dialog .account-photo-info { display: contents; }
+  .account-dialog .account-photo-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .account-dialog.settings-dialog { --account-inset: 16px; --account-height: calc(100dvh - 24px); }
+  .account-dialog :is(form, .account-picker) > :is(header, footer) { padding-block: 12px; }
+  .account-dialog .account-scroll { padding-block: 16px; }
+  .account-dialog .account-picker .account-scroll { padding-block-start: 0; }
+  .account-picker { height: calc(306px + var(--library-rows) * 58px); }
+  .account-picker-filters { flex-direction: column; gap: 8px; }
+  .account-picker-types { width: 100%; }
+  .account-picker-types button { flex: 1; }
+  .account-picker .board-search-field input[type="search"] { font-size: 16px; }
+  :is(#profile-dialog, #profile-password-dialog, #user-dialog, #user-password-dialog) .board-field-host .board-field-shell input { font-size: 16px; }
+}
+@media (max-height: 480px) {
+  .account-dialog.account-library-dialog { --account-height: calc(100dvh - 12px); }
+  .account-dialog .account-picker > :is(header, footer) { padding-block: 6px; }
+  .account-picker-tools { padding-block: 6px; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-dialog :is(span, .board-field-shell) { transition: none; }
+  .account-dialog svg path { animation: none; }
+  .account-picker-types button { transition: none; }
+}

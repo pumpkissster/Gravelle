@@ -40,7 +40,7 @@ export const switchSizes = sortCx({
   sm: {
     track: "h-4 w-7",
     trackRadius: { pill: "rounded-full", rectangle: "rounded-[3px]" },
-    onShadow: "shadow-[inset_0_1px_0_0_rgb(255_255_255/0.25),inset_0_0_0_0.5px_var(--color-accent-500)]",
+    onShadow: "before:shadow-[inset_0_1px_0_0_rgb(255_255_255/0.25),inset_0_0_0_0.5px_var(--color-accent-500)]",
     thumb: "size-3",
     thumbRadius: { pill: "rounded-full", rectangle: "rounded-[1px]" },
     offset: "start-0.5 top-0.5",
@@ -51,7 +51,7 @@ export const switchSizes = sortCx({
   md: {
     track: "h-6 w-[42px]",
     trackRadius: { pill: "rounded-full", rectangle: "rounded-[4.5px]" },
-    onShadow: "shadow-[inset_0_1.5px_0_0_rgb(255_255_255/0.25),inset_0_0_0_0.75px_var(--color-accent-500)]",
+    onShadow: "before:shadow-[inset_0_1.5px_0_0_rgb(255_255_255/0.25),inset_0_0_0_0.75px_var(--color-accent-500)]",
     thumb: "size-[18px]",
     thumbRadius: { pill: "rounded-full", rectangle: "rounded-[1.5px]" },
     offset: "start-[3px] top-[3px]",
@@ -62,7 +62,7 @@ export const switchSizes = sortCx({
   lg: {
     track: "h-8 w-14",
     trackRadius: { pill: "rounded-full", rectangle: "rounded-md" },
-    onShadow: "shadow-checkbox-selected",
+    onShadow: "before:shadow-checkbox-selected",
     thumb: "size-6",
     thumbRadius: { pill: "rounded-full", rectangle: "rounded-xs" },
     offset: "start-1 top-1",
@@ -97,12 +97,14 @@ export function SwitchTrack({
     <span
       aria-hidden
       className={cx(
-        "relative shrink-0 transition-colors duration-200 ease",
+        // Keep an opaque track while the accent gradient fades with the thumb.
+        "relative shrink-0 bg-background-tertiary-default",
         s.track,
         s.trackRadius[shape],
-        state.isSelected
-          ? cx("bg-linear-to-b from-accent-500 to-accent-600", s.onShadow)
-          : "bg-background-tertiary-default",
+        "before:absolute before:inset-0 before:rounded-[inherit] before:bg-linear-to-b before:from-accent-500 before:to-accent-600",
+        "before:transition-opacity before:duration-200 before:ease motion-reduce:before:transition-none",
+        s.onShadow,
+        state.isSelected ? "before:opacity-100" : "before:opacity-0",
         state.isDisabled && "opacity-50",
         state.isFocusVisible && "ring-2 ring-border-focus-ring ring-offset-2",
       )}

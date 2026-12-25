@@ -32,12 +32,12 @@ body { min-width: 300px; background: var(--share-bg); color: var(--share-text); 
   width: 100%; background: var(--share-bg); border: 1px solid var(--share-line);
   border-radius: 12px; min-height: 48px; padding: 12px 14px; color: var(--share-text);
 }
-.share-gate button {
+.share-gate button:where(:not(.board-action)) {
   border: 1px solid var(--share-line); border-radius: 12px; min-height: 44px;
   padding: 11px 17px; color: var(--share-text); background: var(--share-panel); font-size: 13px;
 }
-.share-gate button:not(:disabled):hover { filter: brightness(1.13); }
-.share-gate .share-primary { background: var(--share-accent); color: #fff; border-color: var(--share-accent); font-weight: 600; }
+.share-gate button:where(:not(.board-action)):not(:disabled):hover { filter: brightness(1.13); }
+.share-gate .share-primary:where(:not(.board-action)) { background: var(--share-accent); color: #fff; border-color: var(--share-accent); font-weight: 600; }
 .share-gate button:focus-visible, .share-gate input:focus-visible { outline-color: var(--share-focus); }
 #share-unlock { width: 100%; margin-top: 27px; min-height: 47px; }
 .share-password-error { margin: 12px 0 0; color: #f889b7; font-size: 12px; line-height: 1.8; }
@@ -86,6 +86,7 @@ body { min-width: 300px; background: var(--share-bg); color: var(--share-text); 
   position: absolute; inset: 0; z-index: 3; min-height: 0; padding: 25px;
   background: var(--reader-bg); color: var(--reader-muted); text-align: center; line-height: 1.8;
 }
+.share-reader .share-page-message:has(#share-page-retry:not([hidden])) .spinner { display: none; }
 .share-reader .share-page-message .button-secondary {
   background: var(--reader-panel); color: var(--reader-text); border-color: var(--reader-line);
 }

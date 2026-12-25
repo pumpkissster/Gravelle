@@ -1,0 +1,72 @@
+/* Both the React switch and the native form bridge use BoardUI's medium track. */
+.board-switch, .library-scan-option, .account-switch {
+  --spacing: 4px;
+  --color-accent-500: var(--board-primary-top);
+  --color-accent-600: var(--board-primary-bottom);
+  --color-border-focus-ring: var(--board-focus);
+  --color-border-button-default: var(--line);
+  --color-background-tertiary-default: color-mix(in srgb, var(--muted) 42%, var(--surface));
+  --color-switch-on-chip-start: var(--color-accent-500);
+  --color-switch-on-chip-end: var(--color-accent-600);
+  --color-switch-off-chip-start: var(--color-control-indicator-background);
+  --color-switch-off-chip-end: var(--color-control-indicator-background-subtle);
+}
+
+.reader-menu .board-switch {
+  --board-primary-top: color-mix(in srgb, var(--reader-accent) 85%, var(--reader-text));
+  --board-primary-bottom: var(--reader-accent);
+  --board-focus: var(--reader-accent);
+  --line: var(--reader-line);
+  --surface: var(--reader-panel);
+  --muted: var(--reader-muted);
+}
+html[data-interface-theme="dark"] :is(.board-switch, .library-scan-option, .account-switch):not(.reader-menu *),
+.reader[data-theme="dark"] .board-switch {
+  --color-switch-off-chip-start: var(--color-background-tertiary-default);
+  --color-switch-off-chip-end: var(--color-background-tertiary-default);
+}
+
+.board-switch, .settings-panel .setting-row > .board-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  vertical-align: middle;
+}
+.board-switch-host { display: flex; pointer-events: none; }
+.board-switch > input[data-board-toggle="switch"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+.board-switch > input:disabled { cursor: not-allowed; }
+/* Saving blocks a second click without dimming the switch for a single frame. */
+.board-switch > input[aria-busy="true"] + .board-switch-host > span { opacity: 1; }
+.reader-menu > label:has(.board-switch), .library-dialog label.board-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+.library-dialog label.board-switch-row {
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.library-dialog .library-scan-option > span:last-child {
+  order: -1;
+  color: inherit;
+  font: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-switch-host span, .library-scan-option span, .account-switch span { transition: none; }
+}

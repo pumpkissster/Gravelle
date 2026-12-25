@@ -50,3 +50,24 @@ test('a selected avatar resolves to a reusable data URL and invalid reads reject
     await assert.rejects(Avatars.readFile({ type: 'image/gif', size: 10 }), /JPG、PNG 或 WebP/);
   } finally { global.FileReader = previousReader; }
 });
+
+test('verified avatar previews reject unreadable images and respect cancellation during decoding', async () => {
+  const previousReader = global.FileReader, previousImage = global.Image;
+  const data = 'data:image/png;base64,AAAA', file = { type: 'image/png', size: 3 };
+  global.FileReader = class {
+    readAsDataURL() { this.result = data; this.readyState = 2; this.onload(); }
+  };
+  try {
+    global.Image = class { async decode() { throw new Error('Invalid PNG'); } };
+    await assert.rejects(Avatars.readFile(file, { verifyImage: true }), /图片无法打开/);
+    global.Image = class { async decode() { assert.equal(this.src, data); } };
+    assert.equal(await Avatars.readFile(file, { verifyImage: true }), data);
+    const controller = new AbortController();
+    const reading = Avatars.readFile(file, { verifyImage: true, signal: controller.signal });
+    controller.abort();
+    await assert.rejects(reading, error => error.name === 'AbortError');
+  } finally {
+    global.FileReader = previousReader;
+    global.Image = previousImage;
+  }
+});

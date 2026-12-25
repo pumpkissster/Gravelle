@@ -257,6 +257,8 @@ class CacheManager:
             elif kind == "library_covers" and self.library_covers is not None:
                 result = self.library_covers.clear_cache()
             elif kind == "covers":
+                if self.library_covers:
+                    self.library_covers.cancel_webdav()
                 entries, _, _ = self._page_entries()
                 result = dict(files=0, bytes=0, skipped_files=0)
                 for entry in entries:

@@ -65,7 +65,13 @@
     const document = host.ownerDocument;
     const state = { active: false, tab: 'tasks', snapshot: null, loading: false, manualLoading: false, busy: false, selected: new Set(), filter: '', library: '', query: '', dirty: false, draft: null, generation: 0, timer: null, request: null, error: '', signature: '', published: '', rows: new Map(), librarySignature: '' };
     const controls = {};
-    function el(tag, className, text) { const item = document.createElement(tag); if (className) item.className = className; if (text !== undefined) item.textContent = String(text); return item; }
+    function el(tag, className, text) {
+      if (tag === 'button') {
+        const action = boardControls?.createActionButton?.(className, text);
+        if (action) return action;
+      }
+      const item = document.createElement(tag); if (className) item.className = className; if (text !== undefined) item.textContent = String(text); return item;
+    }
     function button(text, className = 'button button-secondary', action) { const item = el('button', className, text); item.type = 'button'; if (action) item.addEventListener('click', action); return item; }
     function option(value, text) { const item = el('option', '', text); item.value = value; return item; }
     function label(text, control) { const item = el('label', 'transcode-filter'); item.append(el('span', 'sr-only', text), control); return item; }
@@ -139,7 +145,7 @@
     tasks.append(controls.summary, storageTools, filterBar, toolbar, controls.list, controls.empty);
     const rules = el('section', 'settings-panel transcode-rules'); rules.id = 'transcode-panel-rules'; rules.setAttribute('role', 'tabpanel'); rules.setAttribute('aria-labelledby', 'transcode-tab-rules');
     const form = el('form'); controls.form = form;
-    const enabled = el('label', 'transcode-enabled'); const enabledText = el('span'); enabledText.append(el('strong', '', '启用图片优化规则'), el('small', '', '命中规则的新作品等待管理员选择。')); controls.enabled = el('input'); controls.enabled.type = 'checkbox'; controls.enabled.id = 'transcode-enabled'; const toggle = el('span', 'visibility-switch'); toggle.setAttribute('aria-hidden', 'true'); enabled.append(enabledText, controls.enabled, toggle); form.append(enabled);
+    const enabled = el('label', 'transcode-enabled'); const enabledText = el('span'); enabledText.append(el('strong', '', '启用图片优化规则'), el('small', '', '命中规则的新作品等待管理员选择。')); controls.enabled = el('input'); controls.enabled.type = 'checkbox'; controls.enabled.id = 'transcode-enabled'; enabled.append(enabledText, controls.enabled); form.append(enabled);
     function group(title, fieldKeys, hint) {
       const block = el('fieldset', 'transcode-rule-group'); block.append(el('legend', '', title));
       if (hint) addHint(block, hint);
@@ -147,6 +153,7 @@
       fieldKeys.forEach(key => {
         if (key === 'output_format') { const wrap = el('label', 'transcode-rule-field'); wrap.append(el('span', '', '输出格式')); const select = el('select'); select.append(option('webp', 'WebP'), option('jpeg', 'JPEG')); select.id = 'transcode-output-format'; controls[key] = select; wrap.append(select); fields.append(wrap); return; }
         const [, text, unit, min, max, step] = numericFields.find(item => item[0] === key); const wrap = el('label', 'transcode-rule-field'); wrap.append(el('span', '', text)); const inputWrap = el('span', 'transcode-number'); const input = el('input'); input.id = 'transcode-' + key.replaceAll('_', '-'); input.type = 'number'; input.min = min; input.max = max; input.step = step; input.required = true; input.inputMode = step < 1 ? 'decimal' : 'numeric'; controls[key] = input; inputWrap.append(input); if (unit) inputWrap.append(el('small', '', unit)); wrap.append(inputWrap); fields.append(wrap);
+        boardControls?.mountNumberField?.(input, unit ? text + '，' + unit : text);
       });
       block.append(fields); form.append(block);
     }
@@ -168,7 +175,8 @@
     const previewDialog = el('dialog', 'settings-dialog library-dialog transcode-image-dialog'); previewDialog.setAttribute('aria-labelledby', 'transcode-image-title');
     const imageHeader = el('header', 'dialog-header'); const imageTitle = el('h2'); imageTitle.id = 'transcode-image-title'; const imageClose = button('×', 'icon-button', () => previewDialog.close()); imageClose.setAttribute('aria-label', '关闭作品预览'); imageHeader.append(imageTitle, imageClose);
     const imageBody = el('div', 'dialog-body transcode-image-body'); const previewImage = el('img'); previewImage.alt = '作品原图预览'; previewImage.decoding = 'async'; const imageStatus = el('p', 'transcode-hint'); imageStatus.setAttribute('role', 'status'); imageBody.append(previewImage, imageStatus);
-    const imageFooter = el('footer', 'dialog-footer transcode-image-footer'); const previousImage = button('上一页', 'button button-secondary', () => showPreviewPage(previewIndex - 1)); const nextImage = button('下一页', 'button button-secondary', () => showPreviewPage(previewIndex + 1)); const imagePage = el('label', 'transcode-image-page'); const imageInput = el('input'); imageInput.type = 'number'; imageInput.min = 1; imageInput.setAttribute('aria-label', '预览页码'); const imageTotal = el('span'); imagePage.append(imageInput, imageTotal); imageInput.addEventListener('change', () => showPreviewPage(Number(imageInput.value) - 1)); imageFooter.append(previousImage, imagePage, nextImage); previewDialog.append(imageHeader, imageBody, imageFooter); document.body.append(previewDialog);
+    const imageFooter = el('footer', 'dialog-footer transcode-image-footer'); const previousImage = button('上一页', 'button button-secondary', () => showPreviewPage(previewIndex - 1)); const nextImage = button('下一页', 'button button-secondary', () => showPreviewPage(previewIndex + 1)); const imagePage = el('label', 'transcode-image-page'); const pageSource = el('input'); pageSource.type = 'number'; pageSource.min = 1; pageSource.setAttribute('aria-label', '预览页码'); const imageTotal = el('span'); imagePage.append(pageSource, imageTotal);
+    const imageInput = boardControls?.mountTextField?.(pageSource) ?? pageSource; imageInput.addEventListener('change', () => showPreviewPage(Number(imageInput.value) - 1)); imageFooter.append(previousImage, imagePage, nextImage); previewDialog.append(imageHeader, imageBody, imageFooter); document.body.append(previewDialog);
     let previewBook = null; let previewIndex = 0;
     previewImage.addEventListener('load', () => { imageStatus.textContent = ''; }); previewImage.addEventListener('error', () => { if (previewBook) imageStatus.textContent = '图片无法加载，请尝试其他页码或稍后重试。'; });
     previewDialog.addEventListener('close', () => { previewBook = null; previewImage.removeAttribute('src'); });
@@ -283,7 +291,9 @@
       controls.refresh.disabled = state.manualLoading || state.busy; controls.refresh.setAttribute('aria-busy', String(state.manualLoading));
       controls.preview.disabled = !state.snapshot || state.busy || !state.dirty; controls.reset.disabled = state.busy || !state.dirty;
       controls.draftStatus.textContent = state.dirty ? '有未保存的修改' : '';
-      Array.from(form.elements).forEach(item => { if (item !== controls.preview && item !== controls.reset) item.disabled = state.busy || !state.snapshot; });
+      const rulesDisabled = state.busy || !state.snapshot;
+      controls.enabled.disabled = controls.output_format.disabled = rulesDisabled;
+      for (const [key] of numericFields) controls[key].disabled = rulesDisabled;
       close.disabled = cancel.disabled = confirm.disabled = state.busy;
       controls.all.disabled = state.busy || !filtered().length;
       controls.cleanup.disabled = state.busy || !state.snapshot || !(Number(state.snapshot.summary?.reclaimable_files) > 0);
@@ -497,6 +507,7 @@
     fillRules(defaultRules); switchTab('tasks', false); renderBooks();
     controls.enabled.setAttribute('role', 'switch');
     if (boardControls) {
+      boardControls.mountSwitch?.(controls.enabled);
       boardControls.mountToggle(controls.all);
       boardControls.mountTabs(tabs, { showIndicator: false });
       boardControls.mountTabs(detailTabs, { showIndicator: false });

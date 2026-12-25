@@ -28,6 +28,8 @@ export interface AvatarProps extends HTMLAttributes<HTMLSpanElement> {
   color?: AvatarColor;
   /** Photo URL. Wins over `initials`. */
   src?: string;
+  /** Lets a host form update its preview image independently of the wrapper. */
+  imageId?: string;
   alt?: string;
   /** Fallback initials, e.g. "M". */
   initials?: string;
@@ -54,6 +56,7 @@ export function Avatar({
   size = "md",
   color = "neutral",
   src,
+  imageId,
   alt,
   initials,
   className,
@@ -68,6 +71,7 @@ export function Avatar({
     >
       {src ? (
         <img
+          id={imageId}
           src={src}
           alt={alt ?? ""}
           loading="lazy"

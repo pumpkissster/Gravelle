@@ -1,0 +1,31 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" source(none);
+@import "./styles/theme.css";
+@import "./styles/typography.css";
+@import "./text-fields.css";
+@import "./action-buttons.css";
+@import "./switches.css";
+@source "./action-buttons.jsx";
+@source "./components/base/buttons/button.tsx";
+@source "./text-fields.jsx";
+@source "./components/base/switch";
+@source "./components/base/input";
+
+#share-gate {
+  --on-accent: var(--color-white);
+  --surface: var(--share-panel);
+  --board-raised: var(--share-panel);
+  --board-hover: color-mix(in srgb, var(--share-text) 8%, var(--share-panel));
+  --board-border-hover: var(--share-muted);
+  --board-primary-top: color-mix(in srgb, var(--share-accent) 82%, black);
+  --board-primary-bottom: color-mix(in srgb, var(--share-accent) 72%, black);
+  --accent-dark: color-mix(in srgb, var(--share-accent) 64%, black);
+  --ink: var(--share-text);
+  --muted: var(--share-muted);
+  --line: var(--share-line);
+  --board-input: var(--share-bg);
+  --board-focus: var(--share-focus);
+  --board-disabled: var(--share-panel);
+  --board-disabled-ink: var(--share-muted);
+  --board-control-height: 48px;
+}

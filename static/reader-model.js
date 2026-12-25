@@ -236,6 +236,9 @@
     viewport.addEventListener('pointerleave', () => { if (!origin?.dragged) origin = null; });
     for (const type of ['pointercancel', 'lostpointercapture']) {
       viewport.addEventListener(type, event => {
+        // Touch starts with implicit capture on the original target. Losing that
+        // capture bubbles here when the viewport takes over and does not end the drag.
+        if (type === 'lostpointercapture' && event.target !== viewport) return;
         if (!origin || origin.id !== event.pointerId) return;
         const start = origin;
         origin = null;

@@ -21,7 +21,7 @@ import time
 
 # Bump this for every on-disk schema migration, including managers initialized by Library.
 # Mark the version only after all startup migrations have finished.
-DATABASE_SCHEMA_VERSION = 1
+DATABASE_SCHEMA_VERSION = 3
 _MARKER = ".schema-upgrade.json"
 _BACKUP_NAME = re.compile(r"before-(?:schema-upgrade-v\d+-to-v\d+|multiuser|database-restore)-[\w.-]+\.sqlite3")
 _LOG = logging.getLogger("sumi")

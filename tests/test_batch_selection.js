@@ -3,6 +3,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Batch = require('../static/batch-selection.js');
 
+test('model list management only removes models and uses explicit global usage flags', () => {
+  assert.equal(Batch.kind('models', true), 'models');
+  assert.deepEqual(Batch.actions('models', true), ['remove']);
+  assert.equal(Batch.kind('models', false), null);
+  assert.deepEqual(Batch.actions('models', false), []);
+  const models = [{ id: 'unused', book_count: 0, unused: true }, { id: 'default', book_count: 0, unused: false },
+    { id: 'unknown', book_count: 0 }, { id: 'linked', book_count: 2, unused: false }];
+  assert.deepEqual(Batch.unusedModels(models), [models[0]]);
+});
+
 test('model and search batch administration never becomes available to child accounts', () => {
   for (const view of ['model', 'search']) {
     assert.equal(Batch.kind(view, false), null);

@@ -25,6 +25,7 @@ html[data-interface-skin="board"] {
   --accent-dark: #ad2264;
   --accent-soft: #392631;
   --text-accent: #f18bbd;
+  --text-success: #4ade80;
   --text-danger: #f2a0ad;
   --text-warning: #e5b576;
   --on-accent: #fff;
@@ -60,6 +61,7 @@ html[data-interface-skin="board"][data-interface-theme="light"] {
   --accent-dark: #a41c5a;
   --accent-soft: #fcecf3;
   --text-accent: #a91c5c;
+  --text-success: #16a34a;
   --text-danger: #ad3047;
   --text-warning: #8a5917;
   --on-accent: #fff;
@@ -158,6 +160,8 @@ html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sh
   font-size: 14px;
   font-weight: 500;
   line-height: 20px;
+}
+html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) .button:where(:not(.board-action)) {
   box-shadow: 0 1px 2px #00000006;
   transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s, transform .15s;
 }
@@ -166,13 +170,12 @@ html[data-interface-skin="board"] :is(#app, .settings-dialog) .library-order-act
 html[data-interface-skin="board"] :is(#app, .settings-dialog) .library-order-actions > .button > svg { width: 16px; height: 16px; flex-basis: 16px; }
 html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) .button-primary {
   color: var(--on-accent);
-  background: linear-gradient(180deg, var(--board-primary-top), var(--board-primary-bottom));
+  background: var(--board-primary-bottom);
   border: 1px solid var(--board-primary-bottom);
   box-shadow: inset 0 1px 0 #ffffff24, 0 1px 2px #00000012;
 }
 html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) .button-primary:hover:not(:disabled) {
-  color: var(--on-accent);
-  background: var(--accent-dark);
+  background-color: var(--accent-dark);
   border-color: var(--accent-dark);
 }
 html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) .button-secondary {
@@ -193,13 +196,13 @@ html[data-interface-skin="board"] :is(#app, .settings-dialog, .sharing-dialog) .
 }
 html[data-interface-skin="board"] :is(#app, .settings-dialog, .sharing-dialog) .icon-button { border-radius: 10px; }
 html[data-interface-skin="board"] :is(#app, .settings-dialog, .sharing-dialog) .icon-button:hover { color: var(--ink); background: var(--board-hover); }
-html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) :is(button, a, input, select, textarea):not(:where(.board-search-host input)):focus-visible {
+html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) :is(button, a, input, select, textarea):not(:where(.board-action, .board-search-host input, .board-field-host input, .board-field-host textarea, .board-number-host button)):focus-visible {
   outline-width: 2px;
   outline-style: solid;
   outline-color: var(--board-focus);
   outline-offset: 2px;
 }
-html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) :is(button, input, select, textarea):disabled {
+html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) :is(button, input, select, textarea):not(:where(.board-action, [data-board-toggle], .board-field-host input, .board-field-host textarea, .board-number-host button)):disabled {
   color: var(--board-disabled-ink);
   background: var(--board-disabled);
   border-color: var(--line);
@@ -207,7 +210,7 @@ html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sh
   opacity: 1;
   cursor: not-allowed;
 }
-html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) .button:active:not(:disabled) { transform: scale(.98); }
+html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) .button:where(:not(.board-action)):active:not(:disabled) { transform: scale(.98); }
 html[data-interface-skin="board"] #app .search-box :is(input, svg, kbd) { color: var(--muted); }
 html[data-interface-skin="board"] #app .search-box input { color: var(--ink); background: transparent; }
 html[data-interface-skin="board"] .search-box kbd { border-color: var(--line); background: var(--paper); border-radius: 4px; }
@@ -270,7 +273,7 @@ html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sh
   .sharing-result > input, .cache-limit-input input, .sharing-copy-value,
   .performance-row input, .performance-task-actions input,
   .image-search-failures-filter input, .image-search-failures-filter select
-):not(:where(.board-search-host input)) {
+):not(:where(.board-search-host input, .board-field-host input, .board-field-host textarea)) {
   color: var(--ink);
   background-color: var(--board-input);
   border: 1px solid transparent;
@@ -286,7 +289,7 @@ html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sh
   border-color: var(--line);
   box-shadow: 0 1px 2px #00000004;
 }
-html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) textarea {
+html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) textarea:not(:where(.board-field-host textarea)) {
   min-height: 84px;
   line-height: 20px;
   resize: vertical;
@@ -298,7 +301,7 @@ html[data-interface-skin="board"] :is(#app, .settings-dialog) input[type="date"]
 html[data-interface-skin="board"] :is(#app, #login-screen, .settings-dialog, .sharing-dialog) :where(
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]),
   textarea, select
-):is(input, textarea, select):not(:where(.board-search-host input)):focus {
+):is(input, textarea, select):not(:where(.board-search-host input, .board-field-host input, .board-field-host textarea)):focus {
   outline: none;
   border-color: transparent;
   box-shadow: inset 0 0 0 2px var(--board-focus);
@@ -363,7 +366,7 @@ html[data-interface-skin="board"] :is(.library-dialog, .settings-dialog) input[t
   cursor: not-allowed;
 }
 
-/* Native checkboxes and switches keep their existing labels and behavior. */
+/* Selection checkboxes */
 html[data-interface-skin="board"] #app :where(
   .transcode-select-all input, .transcode-book-select input,
   .image-search-failure-check, .image-search-failure-select input
@@ -388,40 +391,6 @@ html[data-interface-skin="board"] #app :where(
   .transcode-select-all input, .transcode-book-select input,
   .image-search-failure-check, .image-search-failure-select input
 ):is(input):disabled { opacity: .5; cursor: not-allowed; }
-html[data-interface-skin="board"] .network-toggle { width: 42px; height: 24px; flex-basis: 42px; }
-html[data-interface-skin="board"] :is(.visibility-switch, .network-toggle-track, .image-search-toggle) {
-  position: relative;
-  width: 42px;
-  height: 24px;
-  flex: 0 0 42px;
-  padding: 0;
-  border: 0;
-  border-radius: 99px;
-  background: linear-gradient(180deg, var(--line), var(--board-border-hover));
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
-}
-html[data-interface-skin="board"] .network-toggle-track { flex-basis: auto; }
-html[data-interface-skin="board"] .image-search-toggle { appearance: none; -webkit-appearance: none; margin: 0; }
-html[data-interface-skin="board"] :is(.visibility-switch, .network-toggle-track, .image-search-toggle)::after {
-  content: '';
-  display: block;
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--on-accent);
-  box-shadow: 0 1px 3px #0002;
-  transform: none;
-  transition: transform .16s;
-}
-html[data-interface-skin="board"] input:checked + :is(.visibility-switch, .network-toggle-track),
-html[data-interface-skin="board"] .image-search-toggle:checked { background: linear-gradient(180deg, var(--board-primary-top), var(--board-primary-bottom)); }
-html[data-interface-skin="board"] input:checked + :is(.visibility-switch, .network-toggle-track)::after,
-html[data-interface-skin="board"] .image-search-toggle:checked::after { transform: translateX(18px); }
 
 /* Collection cards preserve source image proportions and lazy-loading behavior. */
 html[data-interface-skin="board"] .library-tiles { gap: 20px; }
@@ -512,7 +481,7 @@ html[data-interface-skin="board"] .settings-menu-content strong { font-size: 16p
 html[data-interface-skin="board"] .settings-menu-content small { margin-top: 4px; font-size: 13px; line-height: 18px; }
 html[data-interface-skin="board"] .settings-menu-icon { background: var(--board-hover); border: 1px solid var(--line); color: var(--muted); border-radius: 12px; }
 
-/* Shared dialogs, profile tabs, directory picker and access cards. */
+/* Shared dialogs, tabs and directory picker. */
 html[data-interface-skin="board"] :is(.settings-dialog, .sharing-dialog) {
   border: 1px solid var(--line);
   border-radius: 20px;
@@ -523,7 +492,7 @@ html[data-interface-skin="board"] :is(.settings-dialog, .sharing-dialog) {
 }
 html[data-interface-skin="board"] :is(.settings-dialog, .sharing-dialog)::backdrop { background: #11182766; backdrop-filter: blur(5px); }
 html[data-interface-skin="board"] .dialog-header h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.3px; }
-html[data-interface-skin="board"] :is(.dialog-header, .dialog-footer, .sharing-header, .sharing-footer, .profile-tabs) { border-color: var(--line); }
+html[data-interface-skin="board"] :is(.dialog-header, .dialog-footer, .sharing-header, .sharing-footer) { border-color: var(--line); }
 html[data-interface-skin="board"] .dialog-header > .icon-button { border: 1px solid var(--line); margin: 0; width: 40px; height: 40px; }
 html[data-interface-skin="board"] .sharing-close { width: 40px; height: 40px; background: var(--board-raised); border-color: var(--line); border-radius: 10px; }
 html[data-interface-skin="board"] .sharing-footer { background: var(--surface); }
@@ -534,16 +503,16 @@ html[data-interface-skin="board"] .model-checkbox { border-color: var(--line); b
 html[data-interface-skin="board"] .model-checkbox:has(input:checked) { border-color: var(--text-accent); color: var(--text-accent); background: var(--accent-soft); }
 html[data-interface-skin="board"] .model-chip { border-color: var(--line); border-radius: 10px; background: var(--board-raised); }
 html[data-interface-skin="board"] .model-chip:hover { background: var(--accent-soft); border-color: var(--text-accent); }
-html[data-interface-skin="board"] :is(.profile-tabs, .search-mode-tabs, .transcode-tabs) { gap: 5px; }
-html[data-interface-skin="board"] :is(.profile-tabs, .search-mode-tabs, .transcode-tabs) button { border-radius: 9px; }
-html[data-interface-skin="board"] :is(#app, .settings-dialog) :is(.profile-tabs, .search-mode-tabs, .transcode-tabs) button {
+html[data-interface-skin="board"] :is(.search-mode-tabs, .transcode-tabs) { gap: 5px; }
+html[data-interface-skin="board"] :is(.search-mode-tabs, .transcode-tabs) button { border-radius: 9px; }
+html[data-interface-skin="board"] :is(#app, .settings-dialog) :is(.search-mode-tabs, .transcode-tabs) button {
   height: var(--board-control-height);
   min-height: var(--board-control-height);
   padding: 7px 12px;
   font: 500 14px/20px var(--sans);
 }
-html[data-interface-skin="board"] :is(.profile-tabs, .transcode-tabs) button[aria-selected="true"] { background: var(--accent-soft); color: var(--text-accent); }
-html[data-interface-skin="board"] :is(.profile-tabs, .transcode-tabs) {
+html[data-interface-skin="board"] .transcode-tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--text-accent); }
+html[data-interface-skin="board"] .transcode-tabs {
   width: fit-content;
   max-width: 100%;
   padding: 4px;
@@ -552,36 +521,21 @@ html[data-interface-skin="board"] :is(.profile-tabs, .transcode-tabs) {
   background: var(--surface);
 }
 html[data-interface-skin="board"] .transcode-tabs { margin-bottom: 16px; }
-html[data-interface-skin="board"] .profile-tabs {
-  align-self: flex-start;
-  margin: 12px 24px 0;
-}
-html[data-interface-skin="board"] :is(.profile-tabs, .transcode-tabs):not(.board-tabs-wrap),
-html[data-interface-skin="board"] :is(.profile-tabs, .transcode-tabs) .board-tab-list {
+html[data-interface-skin="board"] .transcode-tabs:not(.board-tabs-wrap),
+html[data-interface-skin="board"] .transcode-tabs .board-tab-list {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
 }
-html[data-interface-skin="board"] :is(.profile-tabs, .transcode-tabs) [role="tab"][aria-selected="true"] {
+html[data-interface-skin="board"] .transcode-tabs [role="tab"][aria-selected="true"] {
   font-weight: 600;
-}
-@media (max-width: 760px) {
-  html[data-interface-skin="board"] .profile-tabs { margin-inline: 18px; }
 }
 @media (max-width: 600px) {
   html[data-interface-skin="board"] .transcode-tabs { width: 100%; }
-  html[data-interface-skin="board"] .profile-tabs {
-    align-self: stretch;
-    width: auto;
-  }
 }
 html[data-interface-skin="board"] .search-mode-tabs { background: var(--surface); border-color: var(--line); border-radius: 12px; padding: 4px; }
 html[data-interface-skin="board"] .search-mode-tabs > button[aria-selected="true"] { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 2px #00000015; }
-html[data-interface-skin="board"] .library-visibility-card { border-color: var(--line); border-radius: 12px; background: var(--board-input); }
-html[data-interface-skin="board"] .library-visibility-card:has(input:checked) { border-color: var(--text-accent); background: var(--accent-soft); }
-html[data-interface-skin="board"] .library-visibility-card:has(input:checked) .visibility-library-icon { color: var(--text-accent); background: var(--surface); }
-html[data-interface-skin="board"] .visibility-library-icon { background: var(--board-hover); color: var(--muted); }
 html[data-interface-skin="board"] .user-list-row { border-color: var(--line); }
 html[data-interface-skin="board"] .book-detail { background: var(--surface); }
 html[data-interface-skin="board"] .detail-poster { border-radius: 12px; box-shadow: var(--board-shadow-hover); }
@@ -605,6 +559,11 @@ html[data-interface-skin="board"] .transcode-book-list { gap: 16px; }
 html[data-interface-skin="board"] .transcode-disabled { background: var(--surface); border-color: var(--line); }
 html[data-interface-skin="board"] .transcode-path code { padding: 5px 8px; border-radius: 6px; background: var(--board-input); color: var(--muted); }
 /* Search and filter groups share the same surface as the optimization Select. */
+html[data-interface-skin="board"] :is(.shelf-tools, .transcode-filter-bar, .metadata-model-tools) [data-board-button="secondary"] {
+  --board-raised: var(--board-select);
+  min-height: var(--board-control-height);
+  padding-block: 0;
+}
 html[data-interface-skin="board"] :is(#app, #metadata-dialog, #batch-model-dialog)
   :is(.shelf-tools, .transcode-filter-bar, .metadata-model-tools)
   :is(.search-box:not(.board-search-wrap), .select-tools select, input[type="search"]:not(.search-box input, .board-search-host input), .optimization-select-trigger, .button-secondary) {
@@ -678,7 +637,7 @@ html[data-interface-skin="board"] :is(#app, .sharing-dialog) .sharing-duration .
   box-shadow: none;
 }
 html[data-interface-skin="board"] .sharing-copy-panel { background: var(--paper); border-radius: 11px; }
-html[data-interface-skin="board"] .sharing-copy-panel .sharing-copy-button { background: var(--board-raised); color: var(--ink); }
+html[data-interface-skin="board"] .sharing-copy-panel .sharing-copy-button:where(:not(.board-action)) { background: var(--board-raised); color: var(--ink); }
 html[data-interface-skin="board"] .network-listening[data-state="ready"] { color: var(--text-accent); }
 html[data-interface-skin="board"] .network-recovery { border-radius: 11px; background: var(--paper); }
 html[data-interface-skin="board"] .network-error { color: var(--text-danger); border-color: color-mix(in srgb, var(--text-danger) 35%, var(--line)); background: color-mix(in srgb, var(--text-danger) 5%, var(--surface)); }

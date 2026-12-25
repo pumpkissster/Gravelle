@@ -232,7 +232,7 @@ class SharingAPITests(unittest.TestCase):
     def test_guest_defaults_ignore_creator_preferences_and_cannot_write_account_settings(self):
         with closing(self.app.connect()) as connection, connection:
             connection.execute("UPDATE media_libraries SET reading_mode='double',reading_direction='rtl' WHERE id=?", (self.library['id'],))
-            connection.execute("INSERT INTO reading_preferences(user_id,book_id,reading_mode,reading_direction) VALUES(1,?,'webtoon','ttb')", (self.book['id'],))
+            connection.execute("INSERT INTO reading_preferences(user_id,book_id,reading_mode,reading_direction,cover_alone,spread_offset) VALUES(1,?,'webtoon','ttb',0,0)", (self.book['id'],))
             connection.execute("INSERT INTO book_metadata(book_id,reading_mode_override,reading_direction_override) VALUES(?,'single','ttb') ON CONFLICT(book_id) DO UPDATE SET reading_mode_override='single',reading_direction_override='ttb'", (self.book['id'],))
         result = self.create()
         status, visitor, _, cookie = self.unlock(result)
@@ -249,8 +249,8 @@ class SharingAPITests(unittest.TestCase):
         self.assertEqual(self.request('/api/books/' + self.book['id'] + '/reading-preferences', {'reading_mode':'double'}, cookie=cookie)[0], 401)
         self.assertEqual(self.unlock(result, cookie=cookie)[1]['manifest'], visitor['manifest'])
         with closing(self.app.connect()) as connection:
-            personal = connection.execute('SELECT user_id,reading_mode,reading_direction FROM reading_preferences').fetchall()
-            self.assertEqual([tuple(row) for row in personal], [(1,'webtoon','ttb')])
+            personal = connection.execute('SELECT user_id,reading_mode,reading_direction,cover_alone,spread_offset FROM reading_preferences').fetchall()
+            self.assertEqual([tuple(row) for row in personal], [(1,'webtoon','ttb',0,0)])
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM progress').fetchone()[0], 0)
 
     def test_real_cbz_and_pdf_sources_remain_readable_through_encryption(self):

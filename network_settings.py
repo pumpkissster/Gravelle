@@ -33,6 +33,7 @@ RECOVERY_WARNINGS = {
     "public_share_url_cleared": "原公网分享地址无法确认，已清空；请在网络设置中重新填写正确地址。",
 }
 SHARE_STATIC = frozenset({"/share-reader.js", "/share-reader.css", "/share-crypto.js",
+                          "/share-field.js", "/share-field.css",
                           "/styles.css", "/reader-model.js", "/vendor/noble-gcm.js",
                           "/gravelle-icon.png", "/gravelle-wordmark.svg"})
 SHARE_PAGE = re.compile(r"/share/[A-Za-z0-9_-]{43}")

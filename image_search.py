@@ -551,6 +551,10 @@ class ImageSearchManager:
     def _settings(self, connection):
         return dict(connection.execute("SELECT * FROM is_settings WHERE id=1").fetchone())
 
+    def enabled(self):
+        with closing(self.library.connect()) as connection:
+            return bool(self._settings(connection)["enabled"])
+
     @staticmethod
     def _activity_target(book, page=None):
         return {"bookId": book["id"], "title": book.get("display_title") or book["title"], "page": page}
@@ -925,7 +929,17 @@ class ImageSearchManager:
         return {"total": sum(counts.values()), "indexed": counts.get("ready", 0),
                 "pending": counts.get("pending", 0) + counts.get("running", 0), "failed": counts.get("failed", 0)}
 
-    def snapshot(self, user_id=None):
+    @staticmethod
+    def _visible_indexing(connection, settings, visible_books, arguments):
+        if not settings["enabled"] or settings["paused"] or settings["library_ids"] == "[]":
+            return False
+        if settings["reconcile_pending"]:
+            return True
+        return bool(connection.execute(f"""SELECT 1 FROM is_pages p INDEXED BY is_pages_work_state
+            WHERE (p.status IN ('pending','running') OR (p.status='ready' AND p.local_state IN ('pending','running')))
+            AND p.book_id IN ({visible_books}) LIMIT 1""", arguments).fetchone())
+
+    def snapshot(self, user_id=None, *, include_search_libraries=False):
         actor_context = self.library.acting_as(user_id) if user_id is not None else nullcontext()
         with actor_context, closing(self.library.connect()) as connection:
             actor = self.library._actor(connection)
@@ -943,19 +957,27 @@ class ImageSearchManager:
                 summary = self._counts(rows)
             access, arguments = self.library._access_sql(connection, visible=True)
             visible_books = f"{scoped_books} AND {access}"
-            available = settings["enabled"] and connection.execute(f"""{visible_books}
-                AND EXISTS(SELECT 1 FROM is_pages p WHERE p.book_id=b.id AND p.status='ready') LIMIT 1""", arguments).fetchone()
+            ready_books = f"""{visible_books} AND EXISTS(
+                SELECT 1 FROM is_pages p WHERE p.book_id=b.id AND p.status='ready')"""
+            if include_search_libraries and settings["enabled"]:
+                # Stop after the first searchable page per library. Never export
+                # admin index settings, paths or inaccessible libraries here.
+                search_libraries = [dict(row) for row in connection.execute(f"""
+                    SELECT l.id,l.name,l.media_type FROM media_libraries l
+                    WHERE EXISTS({ready_books} AND b.library_id=l.id)
+                    ORDER BY l.display_order IS NULL,l.display_order,l.name COLLATE NOCASE,l.id""", arguments)]
+                available = bool(search_libraries)
+            else:
+                available = settings["enabled"] and connection.execute(ready_books + " LIMIT 1", arguments).fetchone()
             working, activity, index = self._index_activity(settings, summary["pending"] if admin else False, details=admin)
             indexing = bool(settings["enabled"] and not settings["paused"] and settings["reconcile_pending"]
                             and settings["library_ids"] != "[]")
-            if not admin and settings["enabled"] and not settings["paused"] and not indexing:
-                # Ordinary callers only need a yes/no answer, never catalogue
-                # counts. Stop on the first authorized pending/running page.
-                indexing = bool(connection.execute(f"""SELECT 1 FROM is_pages p INDEXED BY is_pages_work_state
-                    WHERE (p.status IN ('pending','running') OR (p.status='ready' AND p.local_state IN ('pending','running')))
-                    AND p.book_id IN ({visible_books}) LIMIT 1""", arguments).fetchone())
+            if not admin:
+                indexing = self._visible_indexing(connection, settings, visible_books, arguments)
             result = {"enabled": bool(settings["enabled"]), "available": bool(settings["enabled"] and available),
                       "indexing": indexing, "working": working}
+            if include_search_libraries and settings["enabled"]:
+                result["search_libraries"] = search_libraries
             if actor["role"] == "admin":
                 libraries = [dict(row) for row in connection.execute("""SELECT id,name,media_type FROM media_libraries
                     ORDER BY display_order IS NULL,display_order,name COLLATE NOCASE,id""")]
@@ -1056,7 +1078,7 @@ class ImageSearchManager:
                 books = [dict(row) for row in connection.execute(f"""SELECT b.id,b.title,b.source_root,b.path,b.format,b.pages,b.signature,
                 COALESCE(NULLIF(m.title,''),b.title) AS display_title FROM books b
                 LEFT JOIN book_metadata m ON m.book_id=b.id WHERE b.active=1 AND b.removed=0
-                AND b.format NOT IN ('pdf','epub','rar') AND {INDEX_LIBRARY_SCOPE} ORDER BY b.id""")]
+                AND b.format NOT IN ('pdf','epub','rar','webdav') AND {INDEX_LIBRARY_SCOPE} ORDER BY b.id""")]
             total = sum(len(json.loads(book["pages"])) for book in books)
             done = 0
             if total:
@@ -1087,7 +1109,7 @@ class ImageSearchManager:
                 return
             live = {row["id"]: set(json.loads(row["pages"])) for row in connection.execute(
                 f"""SELECT id,pages FROM books b WHERE active=1 AND removed=0
-                AND format NOT IN ('pdf','epub','rar') AND {INDEX_LIBRARY_SCOPE}""")}
+                AND format NOT IN ('pdf','epub','rar','webdav') AND {INDEX_LIBRARY_SCOPE}""")}
             obsolete = [(row["book_id"], row["page_key"]) for row in connection.execute(
                 "SELECT book_id,page_key FROM is_pages") if row["page_key"] not in live.get(row["book_id"], set())]
             for start in range(0, len(obsolete), CATALOGUE_BATCH_SIZE):
@@ -1590,7 +1612,7 @@ class ImageSearchManager:
         except Exception:
             return False
 
-    def _crop_candidates(self, connection, feature, access, arguments, deadline=None):
+    def _crop_candidates(self, connection, feature, source, access, arguments, deadline=None):
         """Bounded, crop-aware retrieval; invisible pages never enter ranking.
 
         Compact bit sketches are streamed, rather than keeping every page's
@@ -1601,9 +1623,9 @@ class ImageSearchManager:
         if not local_features.validate_sketch(sketch):
             return []
         rows = connection.execute(f"""SELECT p.book_id,p.page_key,p.page_index,p.source_version,p.local_sketch,
-            b.source_root,b.path,b.format,b.pages FROM is_pages p JOIN books b ON b.id=p.book_id
+            b.source_root,b.path,b.format,b.pages FROM {source}
             WHERE p.status='ready' AND p.algorithm=? AND p.local_version=? AND p.local_state='ready'
-            AND b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} AND {access}""", [ALGORITHM_VERSION, LOCAL_VERSION, *arguments])
+            AND {access}""", [ALGORITHM_VERSION, LOCAL_VERSION, *arguments])
         heap = []
         for sequence, row in enumerate(rows):
             if sequence % 256 == 0:
@@ -1623,7 +1645,7 @@ class ImageSearchManager:
             # Permissions/source metadata can change during a large sketch scan.
             current = connection.execute(f"""SELECT p.local_features FROM is_pages p JOIN books b ON b.id=p.book_id
                 WHERE p.book_id=? AND p.page_key=? AND p.source_version=? AND p.status='ready'
-                AND p.local_version=? AND p.local_state='ready' AND b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} AND {access}""",
+                AND p.local_version=? AND p.local_state='ready' AND {access}""",
                 [row["book_id"], row["page_key"], row["source_version"], LOCAL_VERSION, *arguments]).fetchone()
             if current and local_features.validate(current["local_features"]):
                 row.pop("local_sketch")
@@ -1653,11 +1675,24 @@ class ImageSearchManager:
             raise self._error("图片匹配结果无效。", 422)
         return [(candidates[index], distance) for index, distance in matches]
 
-    def query(self, image_bytes, user_id=None, limit=30):
+    def query_access(self, connection, library_ids):
+        access, arguments = self.library._access_sql(connection, visible=True)
+        access = f"b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} AND {access}"
+        if library_ids is not None:
+            access += " AND b.library_id IN (SELECT value FROM json_each(?))"
+            arguments.append(json.dumps(library_ids))
+        return access, arguments
+
+    def query(self, image_bytes, user_id=None, limit=30, *, library_ids=None):
         if not isinstance(image_bytes, bytes) or not 0 < len(image_bytes) <= MAX_QUERY_BYTES:
             raise self._error("请选择不超过 64 MiB 的 JPG、PNG 或 WebP 图片。", 422)
         if type(limit) is not int or not 1 <= limit <= 100:
             raise self._error("图片搜索结果数量无效。")
+        if library_ids is not None:
+            if not isinstance(library_ids, list) or not library_ids or any(
+                    not isinstance(item, str) or not re.fullmatch(r"[0-9a-f]{24}", item) for item in library_ids):
+                raise self._error("请选择有效的搜索范围。")
+            library_ids = list(dict.fromkeys(library_ids))
         actor_context = self.library.acting_as(user_id) if user_id is not None else nullcontext()
         with actor_context:
             with closing(self.library.connect()) as connection:
@@ -1675,24 +1710,28 @@ class ImageSearchManager:
                 with self.library.task_scheduler.slot(resource="image-search", priority=True, cancel=cancelled) as acquired:
                     if not acquired:
                         raise self._error("图片任务已暂停或取消。", 409)
-                    return self._query_locked(image_bytes, limit)
+                    return self._query_locked(image_bytes, limit, library_ids)
             finally:
                 self.query_lock.release()
 
-    def _query_locked(self, image_bytes, limit):
+    def _query_locked(self, image_bytes, limit, library_ids):
         deadline = time.monotonic() + TIMEOUT_SECONDS
         feature = self._decode(image_bytes)
         with closing(self.library.connect()) as connection:
             if not self._settings(connection)["enabled"]:
                 raise self._error("管理员已关闭以图搜图。", 409)
-            access, arguments = self.library._access_sql(connection, visible=True)
+            access, arguments = self.query_access(connection, library_ids)
+            # Drive both passes from the selected books. Starting at status='ready'
+            # alone can read every page in the database before checking the library.
+            source = ("books b CROSS JOIN is_pages p INDEXED BY is_pages_status ON p.book_id=b.id"
+                      if library_ids is not None else "is_pages p JOIN books b ON b.id=p.book_id")
             # No LIMIT before authorization, matching or ranking. Hidden
             # pages never affect hit totals or consume result slots.
             rows = connection.execute(f"""SELECT p.book_id,p.page_key,p.page_index,p.source_version,p.digest,p.dhash,p.phash,p.mean,
                 p.local_state,length(p.local_features) AS local_size,p.width,p.height,
-                b.source_root,b.path,b.format,b.pages FROM is_pages p JOIN books b ON b.id=p.book_id
+                b.source_root,b.path,b.format,b.pages FROM {source}
                 JOIN media_libraries l ON l.id=b.library_id WHERE p.status='ready' AND p.algorithm=?
-                AND b.active=1 AND b.removed=0 AND {INDEX_LIBRARY_SCOPE} AND {access}""", [ALGORITHM_VERSION, *arguments])
+                AND {access}""", [ALGORITHM_VERSION, *arguments])
             matches = []
             stale = False
             for sequence, row in enumerate(rows):
@@ -1713,7 +1752,7 @@ class ImageSearchManager:
                     stale = True
                     continue
                 matches.append({"book_id": row["book_id"], "page": row["page_index"], "match": match[1], "distance": match[0]})
-            candidates = self._crop_candidates(connection, feature, access, arguments, deadline)
+            candidates = self._crop_candidates(connection, feature, source, access, arguments, deadline)
         self._check_query_budget(deadline)
         present = {(item["book_id"], item["page"]) for item in matches}
         candidates = [row for row in candidates if (row["book_id"], row["page_index"]) not in present]
@@ -1727,21 +1766,22 @@ class ImageSearchManager:
         # A permission edit while decoding/scoring must also take
         # effect for direct internal callers, before totals and limit.
         with closing(self.library.connect()) as connection:
-            if not self._settings(connection)["enabled"]:
+            settings = self._settings(connection)
+            if not settings["enabled"]:
                 raise self._error("管理员已关闭以图搜图。", 409)
-            access, arguments = self.library._access_sql(connection, visible=True)
+            access, arguments = self.query_access(connection, library_ids)
+            visible_books = f"SELECT b.id FROM books b WHERE {access}"
+            indexing = self._visible_indexing(connection, settings, visible_books, arguments)
             visible_ids = set()
             ids = list({item["book_id"] for item in matches})
             for offset in range(0, len(ids), 500):
                 batch = ids[offset:offset + 500]
                 marks = ",".join("?" for _ in batch)
                 visible_ids.update(row[0] for row in connection.execute(
-                    f"""SELECT b.id FROM books b WHERE b.id IN ({marks}) AND b.active=1 AND b.removed=0
-                    AND {INDEX_LIBRARY_SCOPE} AND {access}""", [*batch, *arguments]))
+                    f"{visible_books} AND b.id IN ({marks})", [*arguments, *batch]))
             matches = [item for item in matches if item["book_id"] in visible_ids]
         matches.sort(key=lambda item: (item["match"] != "exact", item["distance"], item["book_id"], item["page"]))
-        status = self.snapshot()
-        return {"results": matches[:limit], "total": len(matches), "indexing": status["indexing"]}
+        return {"results": matches[:limit], "total": len(matches), "indexing": indexing}
 
     def thumbnail(self, book_id, page, user_id=None):
         if type(page) is not int or page < 0:

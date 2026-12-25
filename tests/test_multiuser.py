@@ -58,6 +58,7 @@ class MultiuserTests(unittest.TestCase):
             self.assert_reader_error(404, self.app.book, self.books[self.libraries[1]['id']]['id'])
             self.assert_reader_error(403, self.app.save_book_metadata, self.books[self.libraries[0]['id']]['id'], {'title': 'no'})
             self.assert_reader_error(403, self.app.save_model, {'name': 'no'})
+            self.assert_reader_error(403, self.app.batch_models, {'action': 'remove', 'ids': ['a' * 24]})
             self.assert_reader_error(403, self.app.start_scan, self.libraries[0]['id'])
             self.assert_reader_error(403, self.app.users)
             self.assert_reader_error(403, self.app.directories)
@@ -85,6 +86,31 @@ class MultiuserTests(unittest.TestCase):
             self.app.save_bookmark(book_id, {'page': 1, 'note': 'other'})
         self.assertEqual(self.app.book(book_id)['reading_mode'], 'single')
         self.assertIsNone(self.app.book(book_id)['progress'])
+
+    def test_spread_preferences_are_independent_per_book_and_account(self):
+        ids = [item['id'] for item in self.libraries]
+        book, other = [self.books[library]['id'] for library in ids]
+        child = self.create(library_ids=ids)
+        with self.app.acting_as(child['id']):
+            self.app.save_reading_preferences(book, {'spread_offset': False})
+            self.app.save_reading_preferences(book, {'reading_mode': 'double', 'reading_direction': 'rtl'})
+            self.app.save_reading_preferences(book, {'cover_alone': False})
+            self.assertEqual(self.app.book(book)['reading_preferences'], {
+                'reading_mode': 'double', 'reading_direction': 'rtl',
+                'spread_offset': False, 'cover_alone': False,
+            })
+            self.app.save_reading_preferences(book, {'spread_offset': True})
+            prefs = self.app.book(book)['reading_preferences']
+            self.assertIs(prefs['spread_offset'], True)
+            self.assertIs(prefs['cover_alone'], False)
+            self.assertEqual(self.app.book(other)['reading_preferences'], {'reading_mode': None, 'reading_direction': None})
+        self.assertEqual(self.app.book(book)['reading_preferences'], {'reading_mode': None, 'reading_direction': None})
+        restricted = self.create('restricted')
+        with self.app.acting_as(restricted['id']):
+            self.assert_reader_error(404, self.app.save_reading_preferences, other, {'cover_alone': False})
+            for field in ('cover_alone', 'spread_offset'):
+                for invalid in (0, 1, 'false', None, [], {}):
+                    self.assert_reader_error(400, self.app.save_reading_preferences, book, {field: invalid})
 
     def test_personal_hidden_libraries_and_authorization_changes(self):
         ids = [item['id'] for item in self.libraries]

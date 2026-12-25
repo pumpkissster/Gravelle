@@ -103,6 +103,34 @@ async function withPerformanceFixture(run) {
   finally { Performance.setUser(null); Performance.configureServer(null); global.document = previousDocument; global.localStorage = previousStorage; }
 }
 
+test('number fields mount once per panel and release server controls on account change', async () => withPerformanceFixture(async fixture => {
+  const mounted = new Set();
+  fixture.panel.querySelectorAll = selector => {
+    assert.equal(selector, 'input[type="number"]');
+    return fixture.controls().filter(input => input.type === 'number');
+  };
+  Performance.configureServer({
+    api: async () => ({ taskConcurrency: 2, maxTaskConcurrency: 8, scanIntervalSeconds: 7200, maxScanIntervalSeconds: 604800 }),
+    post: async () => assert.fail('mounting a numeric field must not save it'),
+    mountNumberField(input) {
+      assert.ok(!mounted.has(input.id));
+      mounted.add(input.id);
+      return () => assert.ok(mounted.delete(input.id));
+    }
+  });
+  Performance.setUser({ id: 1, role: 'admin' });
+  Performance.render(); Performance.render(); await tick();
+  assert.equal(mounted.size, 7);
+  assert.ok(mounted.has('performance-scanIntervalSeconds'));
+  assert.ok(mounted.has('performance-taskConcurrency'));
+  Performance.setUser({ id: 2, role: 'user' });
+  assert.equal(mounted.size, 0);
+  Performance.render();
+  assert.equal(mounted.size, 5);
+  assert.ok(!mounted.has('performance-scanIntervalSeconds'));
+  assert.ok(!mounted.has('performance-taskConcurrency'));
+}));
+
 test('child accounts see device controls without requesting or rendering server task settings', async () => withPerformanceFixture(async fixture => {
   let reads = 0; let writes = 0;
   Performance.configureServer({ api: async () => { reads += 1; }, post: async () => { writes += 1; }, isAdmin: () => false });
@@ -208,7 +236,7 @@ test('automatic scanning is a separate administrator card with explicit partial 
   assert.equal(group.hidden, false); assert.equal(input.value, 300); assert.equal(input.min, 0); assert.equal(input.max, 604800);
   assert.equal(input.disabled, false); assert.equal(save.className, 'button button-primary');
   assert.ok(fixture.find(item => item.textContent === '自动扫描间隔（秒）'));
-  assert.ok(fixture.find(item => item.textContent === '0 关闭定时扫描，保存后生效'));
+  assert.ok(fixture.find(item => item.textContent === '0 关闭全局定时扫描。单独设定频率的网盘仍按各自的间隔扫描。'));
   input.value = '0'; const originalCards = fixture.panel.children.slice(); Performance.render();
   assert.equal(input.value, '0'); assert.deepEqual(fixture.panel.children, originalCards); assert.equal(reads, 1); assert.equal(writes.length, 0);
   const saving = form.handlers.submit({ preventDefault() {} });

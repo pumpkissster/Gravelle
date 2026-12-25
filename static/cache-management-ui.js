@@ -23,11 +23,17 @@
       Number.isInteger(value.settings.cover_limit_mb) && value.settings.cover_limit_mb >= 0 &&
       (value.settings.pdf_limit_mb === undefined || Number.isInteger(value.settings.pdf_limit_mb) && value.settings.pdf_limit_mb >= 0) && Array.isArray(value.categories));
   }
-  function create({ host, api, post, toast = () => {}, onCatalogChange = () => {} }) {
+  function create({ host, api, post, toast = () => {}, mountNumberField, createActionButton, onCatalogChange = () => {} }) {
     const document = host.ownerDocument;
     let active = false; let snapshot = null; let generation = 0; let loading = false; let busy = false; let dirty = false; let draftRevision = null; let timer = null; let operation = null;
     const controls = new Map();
-    function el(tag, className, text) { const item = document.createElement(tag); if (className) item.className = className; if (text !== undefined) item.textContent = String(text); return item; }
+    function el(tag, className, text) {
+      if (tag === 'button') {
+        const action = createActionButton?.(className, text);
+        if (action) return action;
+      }
+      const item = document.createElement(tag); if (className) item.className = className; if (text !== undefined) item.textContent = String(text); return item;
+    }
     function button(text, handler, primary = false) { const item = el('button', 'button ' + (primary ? 'button-primary' : 'button-secondary'), text); item.type = 'button'; if (handler) item.addEventListener('click', handler); return item; }
     host.classList.add('cache-management-page');
     const error = el('p', 'notice error'); error.setAttribute('role', 'alert'); error.hidden = true;
@@ -46,7 +52,10 @@
     const hint = el('p', 'settings-description', '作品内页封面与写真库封面共用此上限，0 表示不限。手工上传封面与优化图片不自动回收。');
     const pdfHint = el('p', 'settings-description', '默认 1024 MiB，0 表示不保留 PDF 页面缓存。原始 PDF 保留。');
     const save = el('button', 'button button-primary', '保存'); save.type = 'submit'; const discard = button('放弃修改', () => { dirty = false; draftRevision = null; if (snapshot) { limit.value = snapshot.settings.cover_limit_mb; pdfLimit.value = snapshot.settings.pdf_limit_mb ?? 1024; } update(); }); const saveBar = el('div', 'cache-actions'); saveBar.append(discard, save); form.append(label, hint, pdfLabel, pdfHint, saveBar); settingsPanel.append(form);
-    [limit, pdfLimit].forEach(input => input.addEventListener('input', () => { if (!dirty) draftRevision = snapshot?.settings.revision ?? null; dirty = true; update(); }));
+    [limit, pdfLimit].forEach(input => {
+      mountNumberField?.(input);
+      input.addEventListener('input', () => { if (!dirty) draftRevision = snapshot?.settings.revision ?? null; dirty = true; update(); });
+    });
     form.addEventListener('submit', async event => {
       event.preventDefault(); if (busy || !snapshot || !form.reportValidity()) return;
       const value = Number(limit.value); const pdfValue = Number(pdfLimit.value);
@@ -58,7 +67,7 @@
     });
     host.append(error, overview, list, settingsPanel);
     const dialog = el('dialog', 'settings-dialog library-dialog cache-confirm-dialog'); dialog.setAttribute('aria-labelledby', 'cache-confirm-title');
-    const dialogHeader = el('header', 'dialog-header'); const dialogTitle = el('h2'); dialogTitle.id = 'cache-confirm-title'; const close = button('×', () => dialog.close()); close.className = 'icon-button'; close.setAttribute('aria-label', '关闭'); dialogHeader.append(dialogTitle, close);
+    const dialogHeader = el('header', 'dialog-header'); const dialogTitle = el('h2'); dialogTitle.id = 'cache-confirm-title'; const close = el('button', 'icon-button', '×'); close.type = 'button'; close.addEventListener('click', () => dialog.close()); close.setAttribute('aria-label', '关闭'); dialogHeader.append(dialogTitle, close);
     const dialogBody = el('div', 'dialog-body'); const description = el('p'); dialogBody.append(description); const dialogError = el('p', 'form-error'); dialogError.setAttribute('role', 'alert'); dialogError.hidden = true; dialogBody.append(dialogError);
     const footer = el('footer', 'dialog-footer'); const cancel = button('取消', () => dialog.close()); const confirm = button('确认清除', () => runOperation(), true); footer.append(cancel, confirm); dialog.append(dialogHeader, dialogBody, footer); document.body.append(dialog);
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });

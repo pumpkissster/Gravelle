@@ -50,9 +50,15 @@
     let generation = 0, createEpoch = 0, managementEpoch = 0, operationEpoch = 0;
     let createBusy = false, managementBusy = false, operationBusy = false, managementActive = false, currentBook = null, pendingOperation = null, timer = null, selectedDays = 1, createFromManagement = false;
     const passwordEntries = new Set();
-    const element = (tag, cls, text) => { const node = doc.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
-    const button = (text, fn, primary = false) => { const node = element('button', 'button ' + (primary ? 'button-primary' : 'button-secondary'), text); node.type = 'button'; if (fn) node.addEventListener('click', fn); return node; };
-    const closeButton = (label, fn) => { const node = button('', fn); node.className = 'sharing-close'; node.setAttribute('aria-label', label); const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); const use = doc.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', '#i-close'); svg.append(use); node.append(svg); return node; };
+    const element = (tag, cls, text) => {
+      if (tag === 'button') {
+        const action = boardControls?.createActionButton?.(cls, text);
+        if (action) return action;
+      }
+      const node = doc.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node;
+    };
+    const button = (text, fn, variant = 'secondary') => { const node = element('button', 'button button-' + variant, text); node.type = 'button'; if (fn) node.addEventListener('click', fn); return node; };
+    const closeButton = (label, fn) => { const node = element('button', 'sharing-close'); node.type = 'button'; node.addEventListener('click', fn); node.setAttribute('aria-label', label); const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); const use = doc.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', '#i-close'); svg.append(use); node.append(svg); return node; };
     const authorized = () => typeof isAdmin === 'function' ? Boolean(isAdmin()) : Boolean(isAdmin);
     const showError = (node, value) => { node.textContent = value || ''; node.hidden = !value; };
 
@@ -60,7 +66,8 @@
     const header = element('header', 'sharing-header'); const title = element('h2', '', '分享写真'); title.id = 'sharing-title'; const close = closeButton('关闭', () => closeCreate()); header.append(title, close);
     const body = element('div', 'sharing-body'); const error = element('p', 'sharing-error'); error.setAttribute('role', 'alert'); error.hidden = true; const bookName = element('p', 'sharing-book-title');
     const form = element('form', 'sharing-form'); form.id = 'sharing-create-form'; const passwordLabel = element('label', 'sharing-field'); passwordLabel.append(element('span', '', '访问密码'));
-    const password = element('input'); password.type = 'text'; password.autocomplete = 'off'; password.minLength = 8; password.maxLength = 64; password.placeholder = '留空自动生成'; password.setAttribute('aria-label', '访问密码'); passwordLabel.append(password);
+    const passwordField = element('input'); passwordField.type = 'text'; passwordField.autocomplete = 'off'; passwordField.minLength = 8; passwordField.maxLength = 64; passwordField.placeholder = '留空自动生成'; passwordField.setAttribute('aria-label', '访问密码'); passwordLabel.append(passwordField);
+    const password = boardControls?.mountTextField?.(passwordField) ?? passwordField;
     const daysLabel = element('div', 'sharing-field'); const durationLabel = element('span', '', '有效期'); durationLabel.id = 'sharing-duration-label'; const duration = element('div', 'sharing-duration'); duration.setAttribute('role', 'radiogroup'); duration.setAttribute('aria-labelledby', durationLabel.id);
     const choices = boardControls ? [] : [1, 3, 7].map(value => {
       const control = button(value + ' 天', () => choose(value)); control.classList.add('sharing-duration-option'); control.setAttribute('role', 'radio'); control.dataset.days = String(value);
@@ -83,7 +90,7 @@
       return copy(`分享链接：${resultLink.value}\n访问密码：${resultPassword.value}`, resultLink, {
         current, success: '链接和密码已复制', manual: '请分别选中链接和密码手动复制。',
       });
-    }, true);
+    }, 'primary');
     result.append(resultTitle, element('label', 'sharing-label', '分享链接'), resultLink, element('label', 'sharing-label', '访问密码'), resultPassword, resultRule, resultNetworkHint, copyAll);
     body.append(error, bookName, form, result);
     const footer = element('footer', 'sharing-footer'); const cancel = button('取消', () => closeCreate()); const submit = element('button', 'button button-primary', '创建分享'); submit.type = 'submit'; submit.setAttribute('form', form.id); footer.append(cancel, submit); dialog.append(header, body, footer); doc.body.append(dialog);
@@ -95,7 +102,7 @@
     const confirm = element('dialog', 'sharing-dialog sharing-confirm-dialog'); confirm.setAttribute('aria-labelledby', 'sharing-confirm-title');
     const confirmHeader = element('header', 'sharing-header'); const confirmTitle = element('h2'); confirmTitle.id = 'sharing-confirm-title'; const confirmClose = closeButton('关闭确认窗口', () => closeConfirmation()); confirmHeader.append(confirmTitle, confirmClose);
     const confirmBody = element('div', 'sharing-body'); const confirmText = element('p', 'sharing-confirm-text'); const operationError = element('p', 'sharing-error'); operationError.setAttribute('role', 'alert'); operationError.hidden = true; confirmBody.append(confirmText, operationError);
-    const confirmFooter = element('footer', 'sharing-footer'); const cancelOperation = button('取消', () => closeConfirmation()); const executeOperation = button('关闭分享', runOperation); executeOperation.classList.add('sharing-danger'); confirmFooter.append(cancelOperation, executeOperation); confirm.append(confirmHeader, confirmBody, confirmFooter); doc.body.append(confirm);
+    const confirmFooter = element('footer', 'sharing-footer'); const cancelOperation = button('取消', () => closeConfirmation()); const executeOperation = button('关闭分享', runOperation, 'danger'); confirmFooter.append(cancelOperation, executeOperation); confirm.append(confirmHeader, confirmBody, confirmFooter); doc.body.append(confirm);
 
     function choose(value) { selectedDays = value; renderDuration?.(selectedDays, createBusy); for (const control of choices) { const checked = Number(control.dataset.days) === value; control.setAttribute('aria-checked', String(checked)); control.tabIndex = checked ? 0 : -1; } }
     function setCreateBusy(value) { createBusy = value; close.disabled = cancel.disabled = submit.disabled = value; for (const control of [password, ...choices]) control.disabled = value; renderDuration?.(selectedDays, createBusy); dialog.setAttribute('aria-busy', String(value)); }
@@ -240,7 +247,7 @@
           actions.append(button('复制链接', copyLink));
           if ([labels.active, labels.exhausted].includes(status(share))) actions.append(button('关闭分享', () => promptOperation('close', share)));
           if (share.status === 'closed') {
-            const recreate = button('重新分享', () => showCreate({ id: share.book_id, title: share.title })); recreate.disabled = !share.book_id; const remove = button('删除记录', () => promptOperation('delete', share)); remove.classList.add('sharing-danger'); actions.append(recreate, remove);
+            const recreate = button('重新分享', () => showCreate({ id: share.book_id, title: share.title })); recreate.disabled = !share.book_id; const remove = button('删除记录', () => promptOperation('delete', share), 'danger'); actions.append(recreate, remove);
           }
           card.append(top, info); if (share.expires_at) card.append(limit); card.append(visits, actions, panel); addPassword(share, card, actions); list.append(card);
         }

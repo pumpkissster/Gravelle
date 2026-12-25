@@ -1,0 +1,144 @@
+.release-date-field { position: relative; }
+#metadata-dialog .release-date-field .board-field-shell {
+  padding-inline-end: calc(var(--board-control-height) + 4px);
+  font-variant-numeric: tabular-nums;
+}
+.release-date-open {
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-end: 2px;
+  display: grid;
+  width: calc(var(--board-control-height) - 4px);
+  place-items: center;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.release-date-open:is(:hover, [aria-expanded="true"]) {
+  background: var(--board-hover);
+  color: var(--ink);
+}
+.release-date-open svg { width: 18px; height: 18px; }
+
+.board-release-calendar, .board-upload-host {
+  --color-background-primary-default: var(--board-raised);
+  --color-background-primary-hover: var(--board-hover);
+  --color-background-primary-active: var(--board-input);
+  --color-background-primary-disabled: var(--board-disabled);
+  --color-background-secondary-default: var(--board-select);
+  --color-background-secondary-hover: var(--board-hover);
+  --color-border-button-default: var(--line);
+  --color-border-button-hover: var(--board-border-hover);
+  --color-border-button-active: var(--board-focus);
+  --color-border-focus-ring: var(--board-focus);
+  --color-text-primary: var(--ink);
+  --color-text-secondary: var(--muted);
+  --color-text-tertiary: var(--muted);
+  --color-accent-500: var(--text-accent);
+  font-family: var(--sans);
+}
+.board-release-calendar {
+  --color-date-range-edge-background: var(--accent-soft);
+  --shadow-dropdown: var(--board-shadow-dialog);
+  width: min(344px, calc(100vw - 56px));
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+}
+.board-release-calendar table { border-collapse: separate; }
+.board-release-calendar .board-month-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-top: 24px;
+  padding-block: 8px;
+  margin-block: -8px;
+}
+.board-release-calendar th, .board-release-calendar td { padding: 0; }
+.board-release-calendar [aria-selected="true"] .text-text-primary { color: var(--text-accent); }
+.board-release-calendar button:has(svg) { width: 32px; height: 32px; padding: 0; border-radius: 8px; }
+.board-release-calendar button svg { width: 16px; height: 16px; }
+.board-release-calendar button.border { border-style: solid; }
+.board-release-calendar #release-date-today { color: var(--text-accent); }
+#metadata-dialog .board-release-calendar [role="gridcell"] [tabindex]:focus-visible { outline: none; }
+/* A short dialog cannot fit six calendar weeks below its date field. */
+@media (max-height: 800px) {
+  #metadata-dialog .board-release-calendar {
+    top: 50% !important;
+    bottom: auto !important;
+    translate: 0 -50%;
+    max-height: calc(100% - 24px) !important;
+  }
+  .board-release-calendar .board-month-scroll { max-height: calc(90dvh - 180px); }
+}
+@media (max-width: 360px), (max-height: 760px) {
+  .board-release-calendar .gap-5 { gap: 8px; }
+  .board-release-calendar .h-9, .board-release-calendar .size-9 { height: 32px; }
+  .board-release-calendar .size-9 { width: 32px; }
+}
+
+.board-upload-host {
+  --color-border-checkbox-default: var(--board-border-hover);
+  --color-file-upload-icon-background: var(--accent-soft);
+  --color-file-upload-icon-foreground: var(--text-accent);
+  --color-file-upload-icon-foreground-hover: var(--board-focus);
+  min-width: 0;
+  width: 100%;
+}
+.board-upload-host .board-upload { height: 76px; }
+.board-upload-host .board-upload:focus-visible { outline: none; }
+.board-upload-host .board-upload:focus-visible > [aria-hidden] { opacity: 0; }
+.board-upload-host .board-upload > [aria-hidden] { border-width: 1px; }
+.board-upload-content { padding: 8px; pointer-events: none; }
+.board-upload-content svg { fill: currentColor; stroke: none; }
+.board-upload[aria-disabled="true"] { opacity: .6; }
+.board-upload:is(:hover, [data-dragging]):not([aria-disabled="true"]) { background: var(--board-hover); }
+.board-upload[data-dragging]:not([aria-disabled="true"]) { background: var(--accent-soft); }
+.board-avatar-upload .board-upload {
+  height: auto;
+  padding-block: 8px 4px;
+  background: transparent;
+  transition-duration: 150ms;
+}
+.board-avatar-upload .board-upload:hover:not([aria-disabled="true"], [data-dragging]) { background: transparent; }
+.board-upload-avatar {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--line);
+}
+.board-avatar-upload-icon {
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 3px solid var(--surface);
+}
+.board-avatar-upload-icon svg { fill: currentColor; stroke: none; }
+.board-avatar-upload .board-upload:is(:hover, :focus-visible, [data-dragging]):not([aria-disabled="true"]) .board-upload-avatar {
+  box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--board-focus);
+}
+@media (hover: none) {
+  .board-avatar-drop-hint { display: none; }
+}
+.board-certificate-upload { width: auto; flex: none; }
+.board-certificate-upload .board-upload { height: var(--board-control-height); }
+.board-certificate-upload .board-upload, .board-certificate-upload .board-upload > [aria-hidden] { border-radius: 10px; }
+.board-certificate-upload .board-upload-content { padding-inline: 12px; }
+.board-certificate-upload .board-upload-content > span { width: 20px; height: 20px; padding: 0; background: transparent; }
+.board-certificate-upload svg { width: 20px; height: 20px; }
+html[data-interface-skin="board"] .image-search-drop.has-board-upload:not(.has-image) {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+.board-search-upload .board-upload { height: 248px; }
+.board-search-upload .board-upload-content { flex-direction: column; gap: 16px; padding: 20px; }
+.board-search-upload .board-upload-content > div { gap: 8px; }
+.board-search-upload .board-upload-content > span { width: 48px; height: 48px; }
+#metadata-upload-status { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .metadata-cover-selector .board-upload-content { flex-direction: column; gap: 4px; }
+  .board-upload-content > span { width: 32px; height: 32px; }
+  .board-upload-content svg { width: 20px; height: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-release-calendar, .board-release-calendar *, .board-upload, .board-upload * { transition: none; }
+}

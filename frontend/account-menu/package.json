@@ -2,9 +2,10 @@
   "name": "gravelle-account-menu",
   "private": true,
   "scripts": {
-    "build": "esbuild account-menu.jsx --bundle --minify --target=es2020 --legal-comments=eof --outfile=../../static/account-menu.js && tailwindcss -i account-menu.css -o ../../static/account-menu.css --minify"
+    "build": "esbuild account-menu.jsx share-field.jsx --bundle --minify --target=es2020 --legal-comments=eof --outdir=../../static && tailwindcss -i account-menu.css -o ../../static/account-menu.css --minify && tailwindcss -i share-field.css -o ../../static/share-field.css --minify"
   },
   "dependencies": {
+    "@internationalized/date": "3.12.4",
     "@remixicon/react": "4.9.0",
     "motion": "12.42.2",
     "react": "19.3.1",

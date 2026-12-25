@@ -1,6 +1,7 @@
 *
 !Dockerfile
 !server.py
+!webdav_storage.py
 !accounts.py
 !database_backup.py
 !password_reset.py

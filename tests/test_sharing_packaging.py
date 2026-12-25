@@ -103,6 +103,7 @@ class SharePackagingTests(unittest.TestCase):
         source = set(exporter["source_files"]())
         required = {"sharing.py", "share_crypto.py", "share_passwords.py", "static/sharing-ui.js", "static/sharing-ui.css", "static/share.html",
                     "static/share-reader.js", "static/share-reader.css", "static/share-crypto.js", "static/vendor/noble-gcm.js",
+                    "static/share-field.js", "static/share-field.css",
                     "static/vendor/noble-ciphers-LICENSE.txt", "docs/sharing.md", "desktop/share_packaging.py",
                     "tests/test_sharing.py", "tests/test_sharing_api.py", "tests/test_sharing_ui.js", "tests/test_share_crypto.py",
                     "tests/test_share_crypto_ui.js", "tests/test_sharing_packaging.py", "tests/share_crypto_vectors.json"}

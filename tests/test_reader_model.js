@@ -158,10 +158,11 @@ function mousePagerFixture() {
     surface.style.translate = '';
     return true;
   });
-  function send(type, options = {}) {
+  function send(type, { target, ...options } = {}) {
     const event = Object.assign(new Event(type, { cancelable: true }), {
       pointerType: 'mouse', pointerId: 1, button: 0, clientX: 180, clientY: 100, detail: 1, ...options,
     });
+    if (target) Object.defineProperty(event, 'target', { value: target });
     return viewport.dispatchEvent(event);
   }
   return { context, captured, turns, viewport, surface, animations, send };
@@ -200,14 +201,27 @@ test('the page follows successive mouse moves and returns from the release offse
   assert.deepEqual(animations[1], [{ translate: '99px' }, { translate: '0px' }]);
 });
 
-test('touch drag follows the page and suppresses the follow-up click', () => {
-  const { captured, turns, send } = mousePagerFixture();
+test('touch drag continues after a child transfers pointer capture to the viewport', () => {
+  const { captured, turns, surface, send } = mousePagerFixture();
   send('pointerdown', { pointerType: 'touch' });
   send('pointermove', { pointerType: 'touch', clientX: 105 });
+  send('lostpointercapture', { pointerType: 'touch', target: {} });
+  send('pointermove', { pointerType: 'touch', clientX: 85 });
+  assert.equal(surface.style.translate, '-95px');
   send('pointerup', { pointerType: 'touch', clientX: 70 });
   assert.deepEqual(captured, [1]);
   assert.deepEqual(turns, [[1, -110]]);
   assert.equal(send('click'), false);
+});
+
+test('losing the viewport capture cancels the drag and returns the page', () => {
+  const { viewport, turns, animations, send } = mousePagerFixture();
+  send('pointerdown', { pointerType: 'touch' });
+  send('pointermove', { pointerType: 'touch', clientX: 110 });
+  send('lostpointercapture', { pointerType: 'touch', target: viewport });
+  send('pointerup', { pointerType: 'touch', clientX: 70 });
+  assert.deepEqual(turns, []);
+  assert.deepEqual(animations, [[{ translate: '-70px' }, { translate: '0px' }]]);
 });
 
 test('mouse pager ignores canceled gestures, other pointers and a changing page', () => {

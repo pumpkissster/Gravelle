@@ -4,6 +4,19 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const boardControls = window.GravelleBoardControls;
+  const createActionButton = boardControls?.createActionButton;
+  boardControls?.mountActionButtons?.(document);
+  // Replace the editable fields before forms capture their DOM references.
+  if (boardControls?.mountTextField) {
+    boardControls.mountTextField($('#page-input'));
+    const fields = $$('#login-form input, dialog input:not([type]), dialog input[type="text"], dialog input[type="password"], dialog textarea');
+    for (const field of fields) {
+      if (field.id !== 'release-date-text' && !field.readOnly) boardControls.mountTextField(field);
+    }
+  }
+  const metadataCover = $('#metadata-cover');
+  boardControls?.mountNumberField?.(metadataCover, '封面页码');
   const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
   const defaultPrefs = { fit: 'height', theme: 'dark' };
   const Model = window.GravelleReaderModel;
@@ -33,9 +46,8 @@
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   let activeUser = null;
   let authGeneration = 0;
-  const userManagement = { users: [], libraries: [], loaded: false, loading: false, error: false, updatedAt: 0, request: 0, busy: false, editingId: null, generation: 0 };
-  const visibleLibraries = { libraries: [], selected: new Set(), loaded: false, loading: false, busy: false, dirty: false, generation: 0 };
-  let profileMutationBusy = false;
+  const userManagement = { users: [], libraries: [], loaded: false, loading: false, error: false, updatedAt: 0, request: 0, busy: false, generation: 0 };
+  const visibleLibraries = { libraries: [], loaded: false, generation: 0 };
   let profileFormGeneration = 0;
   const selection = { enabled: false, ids: new Set(), busy: false, revision: 0 };
   let libraryOrderDraft = null;
@@ -53,7 +65,7 @@
   const modeLabels = { single: '单页', double: '双页', webtoon: '条漫' };
   const allowedPrefs = { mode: ['single', 'double', 'webtoon'], direction: ['ltr', 'rtl', 'ttb'], fit: ['height', 'width'], theme: ['dark', 'light'] };
   const state = { session: null, books: [], scanning: false, lastScan: null, scanErrors: [], filter: 'all', query: '', searchMedia: '', series: '', sort: 'added', loading: true, loaded: false, poll: null, refreshPromise: null, libraryError: null, libraries: [], libraryId: '', rootPath: '/library', view: 'home', models: [], bookmarks: [], modelId: '', detailBook: null, editingBook: null, selectedModels: new Set(), editingModel: null, bookmarkTarget: null, editingLibrary: null, directoryPath: '', prefs: { mode: 'single', direction: 'ltr', ...readPrefs() } };
-  const reader = { open: false, book: null, index: 0, token: 0, epoch: 0, observer: null, rows: [], visible: new Set(), frame: 0, restoring: null, preloads: [], loadedPage: null, lastVisible: null, saveTimer: null, pending: null, saveChains: new Map(), settingsChains: new Map(), saveSeq: 0, noticeType: '', suppressClickUntil: 0, sizes: [], spreads: [], coverAlone: true, offset: false, effective: 'single', chromeTimer: null, turnAnimations: [], scrollJumpBehavior: 'instant' };
+  const reader = { open: false, book: null, index: 0, token: 0, epoch: 0, observer: null, rows: [], visible: new Set(), frame: 0, restoring: null, preloads: [], loadedPage: null, lastVisible: null, saveTimer: null, pending: null, saveChains: new Map(), settingsChains: new Map(), saveSeq: 0, noticeType: '', suppressClickUntil: 0, sizes: [], spreads: [], effective: 'single', chromeTimer: null, turnAnimations: [], scrollJumpBehavior: 'instant' };
   const readerBars = $$('.reader-toolbar, .reader-footer', $('#reader'));
   const readerBarHover = Model.trackReaderBarHover(readerBars, scheduleReaderChrome);
   let toastTimer;
@@ -70,6 +82,7 @@
   let sharingUI = null;
   let sharingSettings = null;
   let networkSettingsUI = null;
+  let storageUI = null;
   let networkSettings = null;
   let libraryCoverBusy = false;
   let libraryCoverRequest = 0;
@@ -115,6 +128,7 @@
     if (reader.open) closeReader(false);
     sharingUI?.reset();
     networkSettingsUI?.reset();
+    storageUI?.reset();
     ['library-dialog', 'book-detail', 'metadata-dialog', 'model-dialog', 'bookmark-dialog', 'profile-dialog', 'remove-dialog', 'user-dialog', 'users-dialog', 'batch-model-dialog', 'sidebar-display-dialog'].forEach(id => { if ($('#' + id).open) $('#' + id).close(); });
     reader.saveChains.clear(); reader.settingsChains.clear(); reader.pageCache.clear();
     clearTimeout(state.poll); state.poll = null; state.refreshPromise = null;
@@ -128,7 +142,8 @@
     state.view = 'home'; state.libraryId = ''; state.modelId = ''; state.query = ''; state.series = ''; state.sort = 'added'; state.settingsSection = ''; state.settingsTab = '';
     state.detailBook = null; state.editingBook = null; state.editingModel = null; state.editingLibrary = null; state.selectedModels.clear(); state.bookmarkTarget = null; state.directoryPath = '';
     $('#search').value = $('#library-name-search').value = ''; $('#sort').value = 'added';
-    ['book-grid', 'library-tiles', 'library-nav', 'magazine-nav', 'continue-card', 'models-grid', 'bookmark-list', 'detail-content', 'metadata-models'].forEach(id => $('#' + id).replaceChildren());
+    metadataModelPicker.clear();
+    ['book-grid', 'library-tiles', 'library-nav', 'magazine-nav', 'continue-card', 'models-grid', 'bookmark-list', 'detail-content'].forEach(id => $('#' + id).replaceChildren());
     for (const id of ['home-library-tiles', 'home-magazine-tiles']) {
       const grid = $('#' + id);
       if (grid.renderCarousel) grid.renderCarousel.unmount();
@@ -138,10 +153,9 @@
     }
     catalogCards.clear();
     Object.assign(catalogFlow, { books: [], indices: new Map(), layout: null, drawnLayout: null, drawnWindow: '', anchor: null });
-    userManagement.generation += 1; Object.assign(userManagement, { users: [], libraries: [], loaded: false, loading: false, error: false, updatedAt: 0, request: 0, busy: false, editingId: null });
-    $('#users-list').replaceChildren(); $('#users-status').textContent = ''; $('#user-form').reset();
-    visibleLibraries.generation += 1; Object.assign(visibleLibraries, { libraries: [], selected: new Set(), loaded: false, loading: false, busy: false, dirty: false });
-    $('#my-libraries-options').replaceChildren(); $('#my-libraries-status').textContent = '';
+    userManagement.generation += 1; Object.assign(userManagement, { users: [], libraries: [], loaded: false, loading: false, error: false, updatedAt: 0, request: 0, busy: false });
+    $('#users-list').replaceChildren(); $('#users-status').textContent = '';
+    visibleLibraries.generation += 1; Object.assign(visibleLibraries, { libraries: [], loaded: false });
     activeUser = user || null;
     let messageStorage;
     try { messageStorage = window.localStorage; } catch (_) { /* Dismissals can still work until reload. */ }
@@ -180,6 +194,10 @@
   applyInterfaceTheme(interfaceTheme());
 
   function node(tag, className, content) {
+    if (tag === 'button' && createActionButton) {
+      const button = createActionButton(className, content);
+      if (button) return button;
+    }
     const element = document.createElement(tag);
     if (className) element.className = className;
     if (content !== undefined) element.textContent = String(content);
@@ -239,11 +257,12 @@
   }
 
   const post = (path, data, options = {}) => api(path, { method: 'POST', body: JSON.stringify(data), ...options });
+  storageUI = window.GravelleWebDAV.create({ api, post, node, isAdmin, toast, boardControls });
   networkSettings = node('section'); networkSettings.id = 'network-settings'; networkSettings.hidden = true;
-  networkSettingsUI = window.GravelleNetworkSettingsUI.create({ host: networkSettings, api, post, isAdmin, toast, onSaved: () => { settingsAccessGeneration++; settingsAccessReadAt = 0; settingsAccessRequest = null; } });
+  networkSettingsUI = window.GravelleNetworkSettingsUI.create({ host: networkSettings, api, post, isAdmin, toast, createActionButton, mountTextField: boardControls?.mountTextField, mountFileUpload: boardControls?.mountFileUpload, mountSwitch: boardControls?.mountSwitch, onSaved: () => { settingsAccessGeneration++; settingsAccessReadAt = 0; settingsAccessRequest = null; } });
   sharingSettings = node('section'); sharingSettings.id = 'sharing-settings'; sharingSettings.hidden = true;
   sharingUI = window.GravelleSharingUI.create({ api, post, isAdmin, toast, boardControls: window.GravelleBoardControls, managementHost: sharingSettings, getNetworkSettings: () => networkSettingsUI.getSettings(true) });
-  Performance.configureServer({ api, post, isAdmin });
+  Performance.configureServer({ api, post, isAdmin, createActionButton, mountNumberField: boardControls?.mountNumberField });
   const bookUrl = id => '/api/books/' + encodeURIComponent(id);
   const pageUrl = (book, index, width = 1600) => Model.pageSource(typeof book === 'object' ? book : { id: book }, index, width);
 
@@ -491,7 +510,7 @@
           const index = Array.from(list.children).indexOf(card);
           inbox.markRead(message);
           renderMessages();
-          list.children[index]?.querySelector('.message-card-actions .button-primary')?.focus({ preventScroll: true });
+          list.children[index]?.querySelector('.message-card-actions :is(.button-primary, [data-board-button="primary"])')?.focus({ preventScroll: true });
         });
         actions.append(markRead);
       }
@@ -559,7 +578,12 @@
     avatarEdits[kind]?.controller.abort();
     avatarEdits[kind] = { controller: new AbortController(), data: null, reset: false, pending: false, invalid: false };
     $('#' + kind + '-avatar-upload').value = ''; $('#' + kind + '-save').disabled = false;
-    if (kind === 'model') { $('#model-avatar-status').hidden = true; $('#model-avatar-status').textContent = ''; syncModelAvatarRegenerate(); }
+    if (kind === 'model') { $('#model-avatar-error').hidden = true; setModelAvatarStatus(''); syncModelAvatarRegenerate(); }
+  }
+  function setModelAvatarStatus(message) {
+    const status = $('#model-avatar-status');
+    status.textContent = message;
+    status.hidden = !message;
   }
   function beginAvatarEdit(kind, entity) {
     clearAvatarEdit(kind);
@@ -569,20 +593,25 @@
     $('#' + kind + '-avatar-preview').src = Avatars.source(entity, fallback);
   }
   async function readAvatarEdit(kind, file) {
-    const fallback = avatarEdits[kind]?.fallback || '/default-avatar.png';
+    if (!file) return;
     const previous = avatarEdits[kind];
-    clearAvatarEdit(kind); const edit = avatarEdits[kind]; edit.fallback = fallback;
+    clearAvatarEdit(kind); const edit = avatarEdits[kind];
+    edit.fallback = previous?.fallback || '/default-avatar.png';
     edit.sourceBook = previous?.sourceBook || null;
-    if (!file) { edit.data = previous?.data || null; edit.reset = previous?.reset || false; edit.invalid = previous?.invalid || false; $('#' + kind + '-save').disabled = edit.invalid || (kind === 'model' && modelMutationBusy); if (kind === 'model') syncModelAvatarRegenerate(); return; }
-    const error = $('#' + kind + '-error'); error.hidden = true;
+    // Keep the displayed draft until a replacement has been read successfully.
+    edit.data = previous?.data || null; edit.reset = previous?.reset || false;
+    $('#' + kind + '-error').hidden = true;
     edit.pending = true; $('#' + kind + '-save').disabled = true;
     if (kind === 'model') syncModelAvatarRegenerate();
     try {
-      edit.data = await Avatars.readFile(file, { signal: edit.controller.signal });
+      const data = await Avatars.readFile(file, { signal: edit.controller.signal, verifyImage: kind === 'model' });
       if (avatarEdits[kind] !== edit) return;
+      edit.data = data; edit.reset = false;
       $('#' + kind + '-avatar-preview').src = edit.data;
+      if (kind === 'model') setModelAvatarStatus('已选择新头像，保存后生效。');
     } catch (failure) {
       if (avatarEdits[kind] !== edit || failure.name === 'AbortError') return;
+      const error = $(kind === 'model' ? '#model-avatar-error' : '#' + kind + '-error');
       edit.invalid = true; error.textContent = failure.message; error.hidden = false;
     } finally {
       if (avatarEdits[kind] === edit) { edit.pending = false; $('#' + kind + '-save').disabled = edit.invalid || (kind === 'model' && modelMutationBusy); if (kind === 'model') syncModelAvatarRegenerate(); }
@@ -592,6 +621,16 @@
     const fallback = avatarEdits[kind]?.fallback || '/default-avatar.png'; clearAvatarEdit(kind);
     avatarEdits[kind].fallback = fallback; avatarEdits[kind].reset = true;
     $('#' + kind + '-avatar-preview').src = fallback; $('#' + kind + '-error').hidden = true;
+    if (kind === 'model' && state.editingModel) setModelAvatarStatus('已恢复默认头像，保存后生效。');
+  }
+  function resetModelAvatar() {
+    const edit = avatarEdits.model;
+    if (!edit?.invalid || edit.pending) return resetAvatarEdit('model');
+    edit.invalid = false;
+    $('#model-avatar-error').hidden = true; $('#model-error').hidden = true;
+    $('#model-save').disabled = modelMutationBusy;
+    setModelAvatarStatus(edit.data || edit.reset ? '已保留上次预览，保存后生效。' : '');
+    syncModelAvatarRegenerate();
   }
   function avatarPayload(kind) {
     const edit = avatarEdits[kind];
@@ -601,11 +640,15 @@
   }
   function syncModelAvatarRegenerate() {
     const button = $('#model-avatar-regenerate');
+    const reset = $('#model-avatar-reset');
     const model = state.models.find(item => String(item.id) === String(state.editingModel));
+    const edit = avatarEdits.model;
     button.hidden = !model;
-    button.disabled = modelMutationBusy || Boolean(avatarEdits.model?.pending) || !model?.book_count;
-    $('span', button).textContent = avatarEdits.model?.generating ? '正在生成…' : '重新生成头像';
-    button.title = model && !model.book_count ? '关联作品后可生成头像' : '';
+    button.disabled = modelMutationBusy || Boolean(edit?.pending) || !model?.book_count;
+    $('span', button).textContent = edit?.generating ? '正在生成…' : '从作品生成';
+    button.title = model?.book_count ? '随机选取关联作品，优先围绕人脸裁切' : '关联作品后可生成头像';
+    reset.hidden = !model && !edit?.data && !edit?.invalid;
+    reset.textContent = edit?.invalid && !edit.pending ? '取消更换' : model ? '恢复默认' : '移除头像';
   }
   async function regenerateModelAvatar() {
     if (!requireAccess('manage_models') || modelMutationBusy || avatarEdits.model?.pending || !state.editingModel) return;
@@ -613,16 +656,16 @@
     clearAvatarEdit('model'); const edit = avatarEdits.model;
     Object.assign(edit, { fallback: previous?.fallback, data: previous?.data || null, reset: previous?.reset || false, invalid: previous?.invalid || false, sourceBook: previous?.sourceBook || null, pending: true, generating: true });
     $('#model-save').disabled = true; $('#model-error').hidden = true; syncModelAvatarRegenerate();
-    $('#model-avatar-status').textContent = '正在查找合适的人脸并生成头像…'; $('#model-avatar-status').hidden = false;
+    setModelAvatarStatus('正在查找合适的人脸并生成头像…');
     try {
       const result = await post('/api/models/' + encodeURIComponent(id) + '/avatar/regenerate', edit.sourceBook ? { exclude_book_id: edit.sourceBook } : {}, { signal: edit.controller.signal });
       if (avatarEdits.model !== edit || auth !== authGeneration || state.editingModel !== id || !$('#model-dialog').open) return;
       if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(result.avatar_upload || '')) throw new Error('无法生成头像，请重试。');
       edit.data = result.avatar_upload; edit.reset = false; edit.invalid = false; edit.sourceBook = result.cover_book_id;
       $('#model-avatar-preview').src = edit.data;
-      $('#model-avatar-status').textContent = result.crop_method === 'face' ? '已围绕人脸裁切，保存后生效。' : '未找到合适的人脸，已使用居中裁切。可以重新生成或上传头像。';
+      setModelAvatarStatus(result.crop_method === 'face' ? '已围绕人脸裁切，保存后生效。' : '未找到合适的人脸，已居中裁切。');
     } catch (error) {
-      if (avatarEdits.model === edit && auth === authGeneration && error.name !== 'AbortError') { $('#model-error').textContent = error.message; $('#model-error').hidden = false; $('#model-avatar-status').hidden = true; }
+      if (avatarEdits.model === edit && auth === authGeneration && error.name !== 'AbortError') { $('#model-error').textContent = error.message; $('#model-error').hidden = false; setModelAvatarStatus(''); }
     } finally {
       if (avatarEdits.model === edit) { edit.pending = false; edit.generating = false; $('#model-save').disabled = modelMutationBusy || edit.invalid; syncModelAvatarRegenerate(); }
     }
@@ -630,35 +673,55 @@
   function showProfileForm() {
     accountMenu.close();
     const user = state.session?.user;
-    if (!user) return;
-    profileFormGeneration += 1; profileMutationBusy = false;
-    $('#profile-username').value = user.username || '';
-    beginAvatarEdit('profile', user);
-    ['profile-current-password', 'profile-password', 'profile-password-confirm'].forEach(id => { $('#' + id).value = ''; });
-    $('#profile-error').hidden = true;
-    discardVisibilityDraft(); loadVisibleLibraries(true);
-    setProfileTab('basic'); setProfileBusy(false);
-    $('#profile-dialog').showModal();
-    $('#profile-username').focus();
-  }
-  function setProfileTab(tab, focus = false) {
-    ['basic', 'permissions'].forEach(name => {
-      const active = name === tab; $('#profile-' + name).hidden = !active;
-      const button = $('#profile-tab-' + name); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1;
-      if (active && focus) button.focus();
+    const dialog = $('#profile-dialog');
+    if (!user || dialog.open) return;
+    const generation = ++profileFormGeneration;
+    const auth = authGeneration;
+    const current = () => dialog.open && generation === profileFormGeneration && auth === authGeneration && state.session?.authenticated;
+    function ensureCurrent() {
+      if (!current()) throw new ApiError('账户已切换。', 401);
+    }
+
+    async function saveProfile(data) {
+      ensureCurrent();
+      try {
+        const session = await post('/api/profile', data);
+        ensureCurrent();
+        state.session = session;
+        activeUser = session.user;
+        renderAccount();
+        return session;
+      } catch (error) {
+        // A wrong current password also returns 401. Keep a valid session and its drafts.
+        if (current() && error.status === 401) {
+          const session = await api('/api/session');
+          ensureCurrent();
+          if (!session.authenticated) handleUnauthorized();
+          else if (String(session.user?.id) !== String(user.id)) { state.session = session; showLibrary(); }
+        }
+        throw error;
+      }
+    }
+
+    boardControls.openAccountPage(dialog, {
+      user, avatars: Avatars, users: Users, saveProfile,
+      loadLibraries: () => loadVisibleLibraries(true),
+      async saveVisibility(data) {
+        ensureCurrent();
+        const result = await post('/api/my-libraries', data);
+        ensureCurrent();
+        visibleLibraries.libraries = result.libraries || [];
+        resetSelection();
+        return result;
+      },
+      async finish(visibilityChanged) {
+        ensureCurrent();
+        if (visibilityChanged) await refreshLibrary();
+        ensureCurrent();
+        dialog.close();
+        toast('用户信息已保存。');
+      },
     });
-  }
-  function setProfileBusy(busy) {
-    profileMutationBusy = busy; visibleLibraries.busy = busy;
-    $$('#profile-form input, #profile-form button').forEach(input => { input.disabled = busy; });
-    $('#profile-save').textContent = busy ? '正在保存…' : '保存修改';
-    syncVisibleLibraries();
-    if (!busy) $('#profile-save').disabled = Boolean(avatarEdits.profile?.pending || avatarEdits.profile?.invalid);
-  }
-  function discardVisibilityDraft() {
-    visibleLibraries.generation += 1; visibleLibraries.loading = false; visibleLibraries.busy = false; visibleLibraries.dirty = false;
-    visibleLibraries.selected = new Set(visibleLibraries.libraries.filter(library => library.visible).map(library => String(library.id)));
-    renderVisibleLibraries();
   }
 
   const typeLabels = { photo: '写真', magazine: '杂志', manga_jp: '日漫', manga_kr: '韩漫', comic_us: '美漫' };
@@ -708,33 +771,37 @@
     });
     fitLibraryNavigation();
   }
-  function renderDisplayOrder() {
-    const { order, hidden, initial, hideable, label } = displayDraft;
-    const settings = $('#sidebar-item-settings');
+  function updateDisplaySave() {
+    const { order, hidden, initial } = displayDraft;
     $('#sidebar-display-save').disabled = order.every((item, index) => item === initial.order[index]) &&
       hidden.length === initial.hidden.length && hidden.every(item => initial.hidden.includes(item));
+  }
+  function renderDisplayOrder() {
+    const { order, hidden, hideable, label } = displayDraft;
+    const settings = $('#sidebar-item-settings');
+    updateDisplaySave();
     settings.replaceChildren(...order.map((item, index) => {
       const row = node('li', 'sidebar-setting-row');
       const name = label(item);
-      row.append(orderHandle(name), node('span', 'sidebar-setting-name', name));
+      const caption = node('span', 'sidebar-setting-name', name);
+      row.append(orderHandle(name));
       if (hideable.includes(item)) {
         const toggleLabel = node('label', 'sidebar-setting-toggle');
-        const toggle = node('input', 'visibility-input');
+        const toggle = node('input');
         toggle.type = 'checkbox';
         toggle.checked = !hidden.includes(item);
         toggle.setAttribute('role', 'switch');
         toggle.setAttribute('aria-label', '显示' + name);
         toggle.addEventListener('change', () => {
-          displayDraft.hidden = toggle.checked ? hidden.filter(key => key !== item) : [...hidden, item];
-          renderDisplayOrder();
-          $('input', settings.children[index]).focus({ preventScroll: true });
+          const current = displayDraft.hidden;
+          displayDraft.hidden = toggle.checked ? current.filter(key => key !== item) : [...current, item];
+          updateDisplaySave();
         });
-        const track = node('span', 'visibility-switch');
-        track.setAttribute('aria-hidden', 'true');
-        toggleLabel.append(toggle, track);
+        toggleLabel.append(caption, toggle);
         row.append(toggleLabel);
+        boardControls?.mountSwitch(toggle, { scope: settings });
       } else {
-        row.append(node('span', 'sidebar-setting-fixed', '始终显示'));
+        row.append(caption, node('span', 'sidebar-setting-fixed', '始终显示'));
       }
       const actions = node('div', 'sidebar-setting-actions');
       for (const [step, text, direction] of [[-1, '上移', 'up'], [1, '下移', 'down']]) {
@@ -1030,7 +1097,7 @@
     }
     const libraryId = String(options.libraryId ?? state.libraryId);
     const modelId = String(options.modelId ?? state.modelId);
-    const settingsSection = view === 'settings' && ['interface', 'performance', 'reading', 'transcoding', 'image-search', 'cache', 'shares', 'network'].includes(options.section) && (!['transcoding', 'image-search', 'cache', 'shares', 'network'].includes(options.section) || isAdmin()) ? options.section : '';
+    const settingsSection = view === 'settings' && ['interface', 'performance', 'reading', 'transcoding', 'image-search', 'cache', 'shares', 'network', 'storage'].includes(options.section) && (!['transcoding', 'image-search', 'cache', 'shares', 'network', 'storage'].includes(options.section) || isAdmin()) ? options.section : '';
     const settingsTab = settingsSection === 'transcoding' && ['rules', 'ignored'].includes(options.tab) ? options.tab : '';
     const nextSearchMode = options.image === undefined ? searchMode : options.image ? 'image' : 'text';
     const nextSearchMedia = options.media || (!options.fromRoute && state.view === 'search' ? state.searchMedia : '') || '';
@@ -1058,6 +1125,7 @@
     if (view !== 'settings' || settingsSection !== 'cache') cacheManagementUI?.hide();
     if (view !== 'settings' || settingsSection !== 'shares') sharingUI?.hideManagement();
     if (view !== 'settings' || settingsSection !== 'network') networkSettingsUI?.hide();
+    if (view !== 'settings' || settingsSection !== 'storage') storageUI.hide();
     if (options.libraryId !== undefined) state.libraryId = String(options.libraryId);
     if (view === 'library') { state.sort = librarySort(state.libraryId); $('#sort').value = state.sort; }
     if (options.sort) { state.sort = End.normalizeSort(options.sort); $('#sort').value = state.sort; }
@@ -1282,6 +1350,7 @@
   }
   function selectionItems(books = null) {
     const kind = Batch.kind(state.view, isAdmin());
+    if (kind === 'models') return state.models;
     return kind === 'libraries' ? filterLibraries() : kind === 'books' ? (books ?? filteredBooks()) : [];
   }
   function selectionContext() { return { auth: authGeneration, revision: selection.revision, view: state.view, libraryId: state.libraryId, modelId: state.modelId }; }
@@ -1304,27 +1373,39 @@
     renderSelection();
   }
   function renderSelection(books = null) {
-    const visible = Boolean(Batch.kind(state.view, isAdmin())) && !(state.view === 'search' && searchMode === 'image');
+    const kind = Batch.kind(state.view, isAdmin());
+    const visible = Boolean(kind) && !(state.view === 'search' && searchMode === 'image');
     const active = visible && selection.enabled;
     $('#selection-toolbar').hidden = !active; $('#app').dataset.selecting = String(active);
     ['search', 'library-name-search', 'sort', 'series-filter'].forEach(id => { $('#' + id).disabled = selection.busy; });
     for (const media of ['photo', 'magazine']) $('#search-group-' + media).disabled = selection.busy;
     $('#selection-manage').hidden = !visible; $('#selection-manage').disabled = selection.busy;
     $('#selection-manage').setAttribute('aria-pressed', String(active));
+    $('#selection-unused').hidden = !active || kind !== 'models';
     if (!visible) return;
     const items = selectionItems(books);
     selection.ids = Batch.retain(selection.ids, items);
+    if (kind === 'models') {
+      $('#create-model').hidden = active;
+      $('#selection-manage').disabled = selection.busy || (!active && !items.length);
+      const unused = Batch.unusedModels(items);
+      $('#selection-unused').textContent = '只选未使用（' + unused.length + '）';
+      $('#selection-unused').disabled = selection.busy || !unused.length;
+    }
     $$('.selection-checkbox').forEach(input => {
       input.hidden = !active; input.checked = active && selection.ids.has(input.value); input.disabled = selection.busy;
       input.closest('article')?.classList.toggle('is-selected', input.checked);
     });
     $('#selection-toggle').textContent = '完成管理';
     $('#selection-toggle').setAttribute('aria-pressed', String(selection.enabled)); $('#selection-toggle').disabled = selection.busy;
-    $('#selection-count').hidden = !selection.enabled; $('#selection-count').textContent = `已选择 ${selection.ids.size} 项`;
-    const all = items.length > 0 && items.every(item => selection.ids.has(String(item.id)));
-    $('#selection-all').textContent = all ? '取消全选' : '全选'; $('#selection-all').hidden = !selection.enabled; $('#selection-all').disabled = selection.busy || !items.length;
+    $('#selection-count').hidden = !selection.enabled;
+    $('#selection-count').textContent = `已选择 ${selection.ids.size} ${kind === 'models' ? '位' : '项'}`;
+    const limitModels = kind === 'models' && items.length > 500;
+    const all = items.length > 0 && (limitModels ? selection.ids.size > 0 : items.length === selection.ids.size);
+    $('#selection-all').textContent = all ? (limitModels ? '清空选择' : '取消全选') : limitModels ? '选前 500 位' : '全选';
+    $('#selection-all').hidden = !selection.enabled; $('#selection-all').disabled = selection.busy || !items.length;
     const order = $('#selection-order');
-    order.hidden = !active || Batch.kind(state.view, isAdmin()) !== 'libraries';
+    order.hidden = !active || kind !== 'libraries';
     const libraryCount = groupLibraries().length;
     order.disabled = selection.busy || libraryCount < 2;
     order.title = libraryCount < 2 ? '至少有两个媒体库时可以调整顺序' : '';
@@ -1431,6 +1512,13 @@
     }
   }
   function removeConfirmation(kind, count, name = '') {
+    if (kind === 'models' && Array.isArray(name)) {
+      const used = count - Batch.unusedModels(name).length;
+      const names = name.slice(0, 3).map(model => '「' + model.name + '」').join('、');
+      const warning = used ? `其中 ${used} 位仍在使用。移除后会解除相关作品、目录关联和媒体库默认设置。\n\n` : '';
+      const target = count === 1 ? names : `${names}${count > 3 ? '等' : ''}共 ${count} 位模特`;
+      return `确认移除${target}？\n\n${warning}模特资料和头像将被删除，扫描时不会自动重建。作品、源文件、阅读记录、收藏和书签都会保留。`;
+    }
     if (kind === 'users') return `确认删除用户「${name}」？\n\n这会清除该用户的阅读记录、收藏、书签及个人阅读设置，并使其登录失效。共享写真库、作品资料和源文件都会保留。`;
     if (kind === 'models') return `确认删除模特「${name}」？\n\n这会删除模特资料和头像，解除作品关联及写真库的默认模特设置。作品、阅读记录、收藏、书签和源文件都会保留。\n\n扫描不会自动重新创建已删除的模特；需要时可以手动新建。`;
     if (kind === 'libraries') {
@@ -1442,8 +1530,9 @@
   let resolveRemoval = null;
   function confirmRemoval(kind, count, name = '') {
     if (resolveRemoval) return Promise.resolve(false);
-    $('#remove-title').textContent = kind === 'users' ? '删除用户' : kind === 'models' ? '删除模特' : kind === 'libraries' ? '移除' + (name || '写真库') : '移除作品';
-    $('#remove-confirm').textContent = ['models', 'users'].includes(kind) ? '确认删除' : '确认移除';
+    const batchModels = kind === 'models' && Array.isArray(name);
+    $('#remove-title').textContent = batchModels ? '移除模特' : kind === 'users' ? '删除用户' : kind === 'models' ? '删除模特' : kind === 'libraries' ? '移除' + (name || '写真库') : '移除作品';
+    $('#remove-confirm').textContent = !batchModels && ['models', 'users'].includes(kind) ? '确认删除' : '确认移除';
     $('#remove-description').textContent = removeConfirmation(kind, count, name);
     return new Promise(resolve => { resolveRemoval = resolve; $('#remove-dialog').showModal(); $('#remove-cancel').focus(); });
   }
@@ -1457,7 +1546,7 @@
     const kind = Batch.kind(state.view, isAdmin()); const ids = [...selection.ids]; const context = selectionContext();
     if (!kind || !Batch.actions(state.view, isAdmin()).includes(action)) return;
     if (kind === 'libraries' && !requireAccess()) return;
-    if (action === 'remove' && !requireAccess(kind === 'libraries' ? 'admin' : 'remove_books')) return;
+    if (action === 'remove' && !requireAccess(kind === 'libraries' ? 'admin' : kind === 'models' ? 'manage_models' : 'remove_books')) return;
     if (action === 'scan' && !requireAccess('scan_libraries')) return;
     if (action === 'random') {
       const selected = new Set(ids); const books = state.books.filter(book => selected.has(String(kind === 'libraries' ? book.library_id : book.id)));
@@ -1466,18 +1555,37 @@
     }
     if (ids.length > 500) { toast('每次最多管理 500 项，请减少选择后重试。'); return; }
     if (action === 'models') { showBatchModelForm(); return; }
+    const models = kind === 'models' ? state.models.filter(model => selection.ids.has(model.id)) : null;
     const label = state.view === 'magazines' ? '杂志库' : '写真库';
     selection.busy = true; renderSelection();
     try {
-      if (action === 'remove' && !await confirmRemoval(kind, ids.length, label)) return;
+      if (action === 'remove' && !await confirmRemoval(kind, ids.length, models || label)) return;
       if (!isSelectionCurrent(context)) return;
-      await post('/api/' + kind + '/batch', { action, ids, ...(action === 'favorite' ? { favorite: true } : {}) });
+      const payload = { action, ids };
+      if (action === 'favorite') payload.favorite = true;
+      if (models) payload.expected_unused = Batch.unusedModels(models).map(model => model.id);
+      await post('/api/' + kind + '/batch', payload);
+      if (models && context.auth === authGeneration) {
+        ids.forEach(id => state.selectedModels.delete(id));
+        if (isSelectionCurrent(context)) resetSelection();
+        await refreshAfterBatch(context);
+        if (context.auth === authGeneration) toast(`已移除 ${ids.length} 位模特，作品和源文件已保留。`);
+        return;
+      }
       if (!isSelectionCurrent(context)) return;
       if (action === 'remove') { selection.ids.clear(); selection.enabled = false; }
       if (action === 'scan') state.scanning = true;
       await refreshAfterBatch(context);
       if (context.auth === authGeneration) toast(action === 'remove' ? '已移除所选记录，源文件保留。' : action === 'favorite' ? '所选作品已收藏。' : `已开始扫描所选${label}。`);
-    } catch (error) { if (context.auth === authGeneration && error.status !== 401) toast(error.message); }
+    } catch (error) {
+      if (context.auth === authGeneration && error.status !== 401) {
+        toast(error.message);
+        if (models && [404, 409].includes(error.status)) {
+          if (isSelectionCurrent(context)) selection.ids.clear();
+          await refreshAfterBatch(context);
+        }
+      }
+    }
     finally { if (context.auth === authGeneration) { selection.busy = false; renderLibrary(); } }
   }
   function closeBatchModelForm() {
@@ -1596,7 +1704,7 @@
     $('#folder-guide strong').textContent = magazine ? '杂志库 / 单本杂志 /' : '写真库 / 单本写真 /';
     $('#empty-hint').textContent = magazine ? '支持图片文件夹、ZIP、RAR 和图片型 EPUB' : '支持图片文件夹、ZIP / CBZ · 阅读记录在设备间同步';
     $('#empty-scan span').textContent = onboarding ? `创建第一个${label}` : state.scanning ? '扫描中…' : `扫描${label}`;
-    if (onboarding && visibleLibraries.loaded && visibleLibraries.libraries.some(item => libraryGroup(item) === group)) { $('#empty-title').textContent = `暂无显示的${label}。`; $('#empty-description').textContent = '可在用户管理的权限设置中选择要显示的库。'; $('#empty-scan').hidden = true; $('#folder-guide').hidden = true; $('#empty-hint').hidden = true; }
+    if (onboarding && visibleLibraries.loaded && visibleLibraries.libraries.some(item => libraryGroup(item) === group)) { $('#empty-title').textContent = `暂无显示的${label}。`; $('#empty-description').textContent = '可在“编辑用户信息”的“媒体库显示”中选择要显示的库。'; $('#empty-scan').hidden = true; $('#folder-guide').hidden = true; $('#empty-hint').hidden = true; }
     else if (onboarding && !isAdmin()) { $('#empty-title').textContent = `暂无可访问的${label}。`; $('#empty-description').textContent = `请联系管理员分配${label}访问权限。`; }
   }
   function renderNotice() {
@@ -1613,11 +1721,32 @@
     }));
   }
   function renderModels() {
-    $('#models-grid').replaceChildren(...state.models.map(model => {
-      const card = node('article', 'model-card'); const open = node('button', 'model-open'); const portrait = node('div', 'model-portrait');
+    const grid = $('#models-grid');
+    const managing = selection.enabled && Batch.kind(state.view, isAdmin()) === 'models';
+    grid.replaceChildren(...state.models.map(model => {
+      const card = node('article', 'model-card');
+      const open = node(managing ? 'label' : 'button', 'model-open');
+      const portrait = node('span', 'model-portrait');
       portrait.append(modelAvatar(model));
-      open.append(portrait, node('strong', '', model.name), node('small', '', `${model.book_count || 0} 本作品`)); open.setAttribute('aria-label', `查看模特 ${model.name} 的作品`); open.addEventListener('click', () => navigate('model', { modelId: model.id }));
-      const edit = node('button', 'model-edit', '编辑'); edit.addEventListener('click', () => showModelForm(model)); card.append(open); if (can('manage_models')) card.append(edit); return card;
+      open.append(portrait, node('strong', '', model.name), node('small', '', `${model.book_count || 0} 本作品`));
+      card.append(open);
+      if (managing) {
+        const choice = node('span', 'model-choice');
+        const input = selectionCheckbox(model.id, model.name, 'model-select');
+        card.classList.toggle('is-selected', input.checked);
+        choice.append(input);
+        open.append(choice, node('small', 'model-usage', model.unused ? '未使用' : '使用中'));
+        boardControls.mountToggle(input, { scope: grid });
+      } else {
+        open.setAttribute('aria-label', `查看模特 ${model.name} 的作品`);
+        open.addEventListener('click', () => navigate('model', { modelId: model.id }));
+        if (can('manage_models')) {
+          const edit = node('button', 'model-edit', '编辑');
+          edit.addEventListener('click', () => showModelForm(model));
+          card.append(edit);
+        }
+      }
+      return card;
     }));
   }
   function loadSettingsAccess() {
@@ -1692,7 +1821,7 @@
     settingsUpdateRequest = operation;
     return operation;
   }
-  const settingsSectionLabels = { service: '服务与数据', users: '用户管理', interface: '界面设置', performance: '性能设置', network: '网络设置', reading: '阅读偏好', transcoding: '图片优化', 'image-search': '图片搜索', cache: '缓存管理', shares: '我的分享' };
+  const settingsSectionLabels = { service: '服务与数据', users: '用户管理', interface: '界面设置', performance: '性能设置', network: '网络设置', reading: '阅读偏好', transcoding: '图片优化', 'image-search': '图片搜索', cache: '缓存管理', storage: '存储管理', shares: '我的分享' };
   function ensureImageSearchUI() {
     if (imageSearchUI) return;
     imageSearchSettings = node('section'); imageSearchSettings.id = 'image-search-settings'; imageSearchSettings.hidden = true;
@@ -1701,6 +1830,9 @@
     imageSearchUI = window.GravelleImageSearchUI.create({
       searchHost: $('#image-search-panel'), settingsHost: imageSearchSettings, api, post, openBook, isAdmin, toast,
       mountScope: window.GravelleIndexControls.mountScope,
+      createActionButton,
+      mountFileUpload: boardControls?.mountFileUpload,
+      mountSwitch: boardControls?.mountSwitch,
       onActivity: working => {
         spinner.hidden = !working;
         if (working) spinner.parentElement.setAttribute('aria-label', '搜索，正在建立图片索引');
@@ -1752,15 +1884,15 @@
     const items = {};
     Object.entries(settingsSectionLabels).filter(([section]) => !['service', 'users', 'shares'].includes(section)).forEach(([section, title]) => {
       const entry = node('button', 'settings-menu-item'); entry.type = 'button'; entry.dataset.settingsSection = section;
-      const symbol = node('span', 'settings-menu-icon'); symbol.append(icon({ service: 'folder', users: 'person', interface: 'sun', performance: 'performance', reading: 'book', transcoding: 'optimization', 'image-search': 'image-search', cache: 'cache', network: 'network', shares: 'share' }[section]));
+      const symbol = node('span', 'settings-menu-icon'); symbol.append(icon({ service: 'folder', users: 'person', interface: 'sun', performance: 'performance', reading: 'book', transcoding: 'optimization', 'image-search': 'image-search', cache: 'cache', storage: 'folder', network: 'network', shares: 'share' }[section]));
       const content = node('span', 'settings-menu-content'); content.append(node('strong', '', title)); const detail = node('small'); content.append(detail); entry.append(symbol, content, icon('right')); entry.addEventListener('click', () => navigate('settings', { section })); index.append(entry); items[section] = { entry, detail };
     });
     const transcode = node('section'); transcode.id = 'transcoding-settings'; transcode.hidden = true;
     const cache = node('section'); cache.id = 'cache-management-settings'; cache.hidden = true;
-    host.replaceChildren(back, panels[0], panels[1], index, ...panels.slice(2), transcode, imageSearchSettings, cache, sharingSettings, networkSettings);
+    host.replaceChildren(back, panels[0], panels[1], index, ...panels.slice(2), transcode, imageSearchSettings, cache, sharingSettings, networkSettings, storageUI.host);
     settingsLayout = { index, back, items, panels: Object.fromEntries(sections.map((section, position) => [section, panels[position]])), transcode, cache };
     transcodingUI = window.GravelleTranscodingUI.create({ host: transcode, api, post, toast, mountFilter: window.GravelleOptimizationFilter.mount, mountSelect: window.GravelleFormSelect?.mount, boardControls: window.GravelleBoardControls, onCatalogChange: () => refreshLibrary(), onFiltersChange: () => { cancelListRestoration(); saveListPosition(); }, onRender: restoreListPosition, onTabChange: tab => { state.settingsTab = tab === 'tasks' ? '' : tab; syncViewRoute(); } });
-    cacheManagementUI = window.GravelleCacheManagementUI.create({ host: cache, api, post, toast, onCatalogChange: () => refreshLibrary() });
+    cacheManagementUI = window.GravelleCacheManagementUI.create({ host: cache, api, post, toast, createActionButton, mountNumberField: boardControls?.mountNumberField, onCatalogChange: () => refreshLibrary() });
   }
   function renderSettings() {
     ensureSettingsLayout();
@@ -1771,7 +1903,8 @@
     settingsLayout.items['image-search'].entry.hidden = !isAdmin();
     settingsLayout.items.cache.entry.hidden = !isAdmin();
     settingsLayout.items.network.entry.hidden = !isAdmin();
-    const subtitles = { service: '版本、连接与访问地址', users: state.session?.user?.username || '当前账户与子账户', interface: interfaceTheme() === 'light' ? '亮色主题' : '暗色主题', performance: '后台任务、自动扫描与加载', reading: '图片适配与阅读背景', transcoding: '规则、作品与后台任务', 'image-search': '图片索引与后台任务', cache: '空间占用与缓存清理', network: 'HTTPS、安全入口与分享设置' };
+    settingsLayout.items.storage.entry.hidden = !isAdmin();
+    const subtitles = { service: '版本、连接与访问地址', users: state.session?.user?.username || '当前账户与子账户', interface: interfaceTheme() === 'light' ? '亮色主题' : '暗色主题', performance: '后台任务、自动扫描与加载', reading: '图片适配与阅读背景', transcoding: '规则、作品与后台任务', 'image-search': '图片索引与后台任务', cache: '空间占用与缓存清理', storage: '本地目录与网盘连接', network: 'HTTPS、安全入口与分享设置' };
     Object.entries(settingsLayout.items).forEach(([key, value]) => { value.detail.textContent = subtitles[key]; });
     $('#subaccounts-setting').hidden = !isAdmin();
     renderSubaccountSummary();
@@ -1792,6 +1925,7 @@
     if (section === 'cache' && isAdmin()) cacheManagementUI.show(); else cacheManagementUI.hide();
     if (section === 'shares' && isAdmin()) sharingUI.showManagement(); else sharingUI.hideManagement();
     if (section === 'network' && isAdmin()) networkSettingsUI.show(); else networkSettingsUI.hide();
+    if (section === 'storage' && isAdmin()) storageUI.show(); else storageUI.hide();
   }
   function renderSubaccountSummary() {
     const count = $('#subaccounts-count');
@@ -1809,7 +1943,7 @@
     const users = userManagement.users.filter(Users.canManage);
     $('#users-list').replaceChildren(...users.map(user => {
       const row = node('div', 'user-list-row'); const info = node('div', 'user-list-info');
-      info.append(node('strong', '', user.username), node('span', 'user-list-summary', user.role === 'admin' ? '管理员 · 全部写真库' : `${user.enabled ? '已启用' : '已禁用'} · ${user.library_ids?.length || 0} 个写真库`)); row.append(info);
+      info.append(node('strong', '', user.username), node('span', 'user-list-summary', user.role === 'admin' ? '管理员 · 全部写真库' : `${user.enabled ? '已启用' : '已禁用'} · ${user.library_ids?.length || 0} 个媒体库`)); row.append(info);
       if (Users.canManage(user)) {
         const actions = node('div', 'user-list-actions'); const edit = node('button', 'button button-secondary', '编辑'); edit.type = 'button'; edit.disabled = userManagement.busy; edit.setAttribute('aria-label', `编辑用户 ${user.username}`); edit.addEventListener('click', () => showUserForm(user));
         const toggle = node('button', 'button button-secondary', user.enabled ? '禁用' : '启用'); toggle.type = 'button'; toggle.disabled = userManagement.busy; toggle.setAttribute('aria-label', `${user.enabled ? '禁用' : '启用'}用户 ${user.username}`); toggle.addEventListener('click', () => toggleUser(user)); actions.append(edit, toggle); row.append(actions);
@@ -1841,47 +1975,44 @@
       }
     } finally { if (generation === userManagement.generation && request === userManagement.request) { userManagement.loading = false; renderUsers(); } }
   }
-  function syncUserLibrarySelection() {
-    const choices = $$('#user-libraries input'); const selected = choices.filter(input => input.checked).length;
-    $('#user-libraries-all').checked = choices.length > 0 && selected === choices.length;
-    $('#user-libraries-all').indeterminate = selected > 0 && selected < choices.length;
-    $('#user-libraries-all').disabled = userManagement.busy || !choices.length;
-    $('#user-libraries-none').disabled = userManagement.busy || !choices.length;
-    choices.forEach(input => { $('.visibility-library-content small', input.closest('label')).textContent = input.checked ? '已授权' : '未授权'; });
-  }
-  function setUserTab(tab, focus = false) {
-    ['basic', 'permissions'].forEach(name => {
-      const active = name === tab; $('#user-' + name).hidden = !active;
-      const button = $('#user-tab-' + name); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1;
-      if (active && focus) button.focus();
-    });
-    $('.dialog-body', $('#user-dialog')).scrollTop = 0;
-  }
   function setUserBusy(busy) {
     userManagement.busy = busy;
-    $$('#user-form input, #user-form button').forEach(input => { input.disabled = busy; });
-    syncUserLibrarySelection(); renderUsers();
+    renderUsers();
   }
   async function showUserForm(user = null) {
-    if (!requireAccess() || userManagement.busy) return;
-    if (!userManagement.loaded) { await loadUsers(); if (!userManagement.loaded || !isAdmin()) return; }
+    const dialog = $('#user-dialog');
+    if (!requireAccess() || userManagement.busy || dialog.open) return;
+    const generation = userManagement.generation;
+    if (!userManagement.loaded) await loadUsers();
+    if (generation !== userManagement.generation || !isAdmin() || !userManagement.loaded || dialog.open) return;
     if (user && !Users.canManage(user)) return;
-    userManagement.editingId = user?.id ?? null;
-    $('#user-form').reset(); $('#user-error').hidden = true; setUserTab('basic');
-    $('#user-dialog-title').textContent = user ? '编辑用户' : '新增用户'; $('#user-username').value = user?.username || '';
-    $('#user-password-label').textContent = user ? '重置密码' : '密码'; $('#user-password').required = !user; $('#user-password').placeholder = user ? '留空则不修改密码' : '至少 8 个字符';
-    $('#user-password-confirm').required = !user; $('#user-enabled').checked = user?.enabled !== false; $('#user-delete').hidden = !user;
-    $('#user-save').textContent = user ? '保存修改' : '创建用户';
-    const allowed = new Set((user?.library_ids || []).map(String));
-    $('#user-libraries').replaceChildren(...userManagement.libraries.map(library => {
-      const label = node('label', 'library-visibility-card'); const tile = node('span', 'visibility-library-icon'); tile.append(libraryIcon(library));
-      const content = node('span', 'visibility-library-content'); content.append(node('strong', '', library.name), node('small', '', allowed.has(String(library.id)) ? '已授权' : '未授权'));
-      const input = node('input', 'visibility-input'); input.type = 'checkbox'; input.value = String(library.id); input.checked = allowed.has(String(library.id)); input.setAttribute('role', 'switch'); input.setAttribute('aria-label', `授权${libraryLabel(library)} ${library.name}`); input.addEventListener('change', syncUserLibrarySelection);
-      const toggle = node('span', 'visibility-switch'); toggle.setAttribute('aria-hidden', 'true'); label.append(tile, content, input, toggle);
-      return label;
-    }));
-    if (!userManagement.libraries.length) $('#user-libraries').append(node('p', 'field-hint', '暂无媒体库'));
-    setUserBusy(false); if (!$('#user-dialog').open) $('#user-dialog').showModal(); $('#user-username').focus();
+    const endpoint = user ? '/api/users/' + encodeURIComponent(user.id) : '/api/users';
+    const current = () => generation === userManagement.generation && isAdmin() && dialog.open;
+    async function submit(path, data, message) {
+      if (!current() || userManagement.busy) return;
+      setUserBusy(true);
+      try {
+        await post(path, data);
+        if (!current()) return;
+        dialog.close();
+        userManagement.loaded = false;
+        await loadUsers(true);
+        if (generation === userManagement.generation && isAdmin()) toast(message);
+      } finally {
+        if (generation === userManagement.generation) setUserBusy(false);
+      }
+    }
+    boardControls.openAccountPage(dialog, {
+      managed: true, user, users: Users, libraries: userManagement.libraries,
+      save(data) {
+        const message = !user ? '用户已创建。' : data.password ? '用户资料与密码已更新，其登录已失效。' : '用户资料已更新。';
+        return submit(endpoint, data, message);
+      },
+      async remove() {
+        if (!current() || !Users.canManage(user) || !await confirmRemoval('users', 1, user.username)) return;
+        await submit(endpoint + '/delete', {}, '用户及其个人记录已删除，共享资料和源文件保留。');
+      },
+    });
   }
   async function toggleUser(user) {
     if (!requireAccess() || !Users.canManage(user) || userManagement.busy) return;
@@ -1890,45 +2021,20 @@
     catch (error) { if (generation === userManagement.generation && error.status !== 401) $('#users-status').textContent = error.message; }
     finally { if (generation === userManagement.generation) setUserBusy(false); }
   }
-  function syncVisibleLibraries() {
-    const choices = $$('#my-libraries-options input'); const selected = choices.filter(input => input.checked).length;
-    $('#my-libraries-all').checked = choices.length > 0 && selected === choices.length;
-    $('#my-libraries-all').indeterminate = selected > 0 && selected < choices.length;
-    $('#my-libraries-all').disabled = visibleLibraries.busy || visibleLibraries.loading || !visibleLibraries.loaded || !choices.length;
-    $('#my-libraries-all').closest('label').hidden = !visibleLibraries.libraries.length;
-    $('#my-libraries-none').disabled = visibleLibraries.busy || visibleLibraries.loading || !visibleLibraries.loaded || !choices.length;
-    choices.forEach(input => { input.disabled = visibleLibraries.busy || visibleLibraries.loading || !visibleLibraries.loaded; });
-  }
-  function renderVisibleLibraries() {
-    $('#my-libraries-options').replaceChildren(...visibleLibraries.libraries.map(library => {
-      const label = node('label', 'library-visibility-card'); const tile = node('span', 'visibility-library-icon'); tile.append(libraryIcon(library));
-      const content = node('span', 'visibility-library-content'); const title = node('strong', '', library.name); const status = node('small', '', visibleLibraries.selected.has(String(library.id)) ? '显示中' : '已隐藏'); content.append(title, status);
-      const input = node('input', 'visibility-input'); input.type = 'checkbox'; input.value = String(library.id); input.checked = visibleLibraries.selected.has(String(library.id)); input.setAttribute('role', 'switch'); input.setAttribute('aria-label', `显示${libraryLabel(library)} ${library.name}`);
-      input.addEventListener('change', event => {
-        if (event.target.checked) visibleLibraries.selected.add(String(library.id)); else visibleLibraries.selected.delete(String(library.id));
-        status.textContent = event.target.checked ? '显示中' : '已隐藏';
-        visibleLibraries.dirty = true; syncVisibleLibraries();
-      }); const toggle = node('span', 'visibility-switch'); toggle.setAttribute('aria-hidden', 'true'); label.append(tile, content, input, toggle);
-      return label;
-    }));
-    syncVisibleLibraries();
-  }
   async function loadVisibleLibraries(force = false) {
-    if (!state.session?.authenticated || visibleLibraries.loading || (visibleLibraries.loaded && !force)) return;
-    const generation = visibleLibraries.generation;
-    if (force) visibleLibraries.loaded = false;
-    visibleLibraries.loading = true; $('#my-libraries-status').textContent = '正在读取写真库…'; syncVisibleLibraries();
+    if (!state.session?.authenticated || (visibleLibraries.loaded && !force)) return;
+    const generation = ++visibleLibraries.generation;
     try {
       const result = await api('/api/my-libraries');
       if (generation !== visibleLibraries.generation) return;
       visibleLibraries.libraries = result.libraries || [];
-      if (!visibleLibraries.dirty) visibleLibraries.selected = new Set(visibleLibraries.libraries.filter(library => library.visible).map(library => String(library.id)));
-      else { const authorized = new Set(visibleLibraries.libraries.map(library => String(library.id))); visibleLibraries.selected.forEach(id => { if (!authorized.has(id)) visibleLibraries.selected.delete(id); }); }
-      visibleLibraries.loaded = true; $('#my-libraries-status').textContent = visibleLibraries.libraries.length ? '' : '暂无可显示的写真库。';
-    if (state.loaded && !$('#empty-state').hidden && ['home', 'libraries', 'magazines'].includes(state.view)) renderEmpty();
+      visibleLibraries.loaded = true;
+      if (state.loaded && !$('#empty-state').hidden && ['home', 'libraries', 'magazines'].includes(state.view)) renderEmpty();
+      return visibleLibraries.libraries;
     } catch (error) {
-      if (generation === visibleLibraries.generation && error.status !== 401) { $('#my-libraries-status').textContent = error.message; const retry = node('button', 'button button-secondary', '重试'); retry.type = 'button'; retry.addEventListener('click', () => loadVisibleLibraries(true)); $('#my-libraries-status').append(document.createTextNode(' '), retry); }
-    } finally { if (generation === visibleLibraries.generation) { visibleLibraries.loading = false; renderVisibleLibraries(); } }
+      // The startup prefetch is optional. An explicit request can be retried in the editor.
+      if (force && generation === visibleLibraries.generation) throw error;
+    }
   }
   function renderPagination(container, page, onChange) {
     if (window.GravelleBoardControls) return window.GravelleBoardControls.renderPagination(container, page, onChange);
@@ -2230,23 +2336,167 @@
     }
   }
   function selectLibrary(id) { navigate('library', { libraryId: id }); }
-  let libraryBrowseInput = null;
+  let libraryBrowseRow = null;
   let libraryBrowseRequest = 0;
   let libraryFormGeneration = 0;
+  let librarySources = [];
+  let sourceRequest = 0;
+
+  function clearDirectoryPicker() {
+    libraryBrowseRow = null;
+    libraryBrowseRequest += 1;
+    $('#directory-picker').hidden = true;
+    $('#directory-list').replaceChildren();
+  }
+
+  function displayDirectory(path) {
+    if (!path.startsWith('dav://')) return path;
+    const slash = path.indexOf('/', 6);
+    return slash < 0 ? '/' : path.slice(slash);
+  }
+
+  function librarySourcePath(row) {
+    const input = $('.library-path-input', row);
+    const value = input.value.trim();
+    const source = $('.library-source', row).value;
+    if (!source) return value;
+    const relative = value.replace(/^\/+|\/+$/g, '');
+    return relative ? source + '/' + relative : source;
+  }
+
+  function updateSourceOptions(select, value = select.value) {
+    const choices = [new Option('本地存储', '')];
+    for (const source of librarySources || []) {
+      const option = new Option(source.name, 'dav://' + source.id);
+      option.disabled = !!source.error;
+      choices.push(option);
+    }
+    if (value && !choices.some(option => option.value === value)) {
+      choices.push(new Option(librarySources === null ? '读取网盘中…' : '网盘不可用', value));
+    }
+    select.replaceChildren(...choices);
+    select.value = value;
+  }
+
+  function updateSources(sources) {
+    librarySources = sources;
+    for (const select of $$('.library-source')) updateSourceOptions(select);
+    if (libraryBrowseRow) $('#directory-source').textContent = $('.library-source', libraryBrowseRow).selectedOptions[0].textContent;
+  }
+
+  async function loadLibrarySources() {
+    const request = ++sourceRequest;
+    const hint = $('#library-source-error');
+    hint.hidden = true;
+    try {
+      const result = await api('/api/webdav');
+      if (request !== sourceRequest || !$('#library-dialog').open) return;
+      updateSources(result.sources || []);
+    } catch (error) {
+      if (request !== sourceRequest || !$('#library-dialog').open) return;
+      updateSources([]);
+      hint.textContent = '暂时无法读取网盘列表。' + error.message;
+      hint.hidden = false;
+    }
+  }
+
   function syncLibraryPathRows() {
     const rows = $$('.library-path-row', $('#library-paths'));
     rows.forEach((row, index) => {
-      const input = $('.library-path-input', row); input.id = index ? 'library-path-' + index : 'library-path'; input.setAttribute('aria-label', '媒体目录路径 ' + (index + 1));
-      const browse = $('.library-path-browse', row); browse.id = index ? 'browse-directories-' + index : 'browse-directories'; browse.setAttribute('aria-label', '浏览媒体目录 ' + (index + 1));
-      const remove = $('.library-path-remove', row); remove.disabled = rows.length === 1; remove.setAttribute('aria-label', '移除媒体目录 ' + (index + 1));
+      const input = $('.library-path-input', row);
+      input.id = index ? 'library-path-' + index : 'library-path';
+      input.setAttribute('aria-label', '媒体目录路径 ' + (index + 1));
+      const browse = $('.library-path-browse', row);
+      browse.id = index ? 'browse-directories-' + index : 'browse-directories';
+      browse.setAttribute('aria-label', '浏览媒体目录 ' + (index + 1));
+      const remove = $('.library-path-remove', row);
+      remove.hidden = rows.length === 1;
+      remove.setAttribute('aria-label', '移除媒体目录 ' + (index + 1));
     });
+    const hasCloud = rows.some(row => $('.library-source', row).value);
+    const onlyCloud = rows.length && rows.every(row => $('.library-source', row).value);
     $('#library-add-path').disabled = rows.length >= 20;
+    $('#webdav-library-hint').hidden = !hasCloud;
+    $('#library-cloud-settings').hidden = !hasCloud;
+    $('#library-incremental-field').hidden = Boolean(onlyCloud);
   }
+
+  function disposeLibraryPath(row) {
+    if (libraryBrowseRow === row) clearDirectoryPicker();
+    boardControls.unmountTextField($('.library-path-input', row));
+    row.sourceControl.unmount();
+    row.remove();
+  }
+
+  function browseLibraryRow(row) {
+    const value = librarySourcePath(row);
+    if (!$('.library-source', row).value && value.startsWith('dav://')) {
+      clearDirectoryPicker();
+      toast('请先选择网盘存储来源。');
+      return;
+    }
+    libraryBrowseRow = row;
+    browseDirectory(value);
+  }
+
   function addLibraryPath(path = '', focus = false) {
-    const row = node('div', 'library-path-row'); const input = node('input', 'library-path-input'); input.required = true; input.value = path; input.placeholder = '/library/写真'; input.autocomplete = 'off';
-    const browse = node('button', 'button button-secondary library-path-browse'); browse.type = 'button'; browse.append(icon('folder'), document.createTextNode('浏览')); browse.addEventListener('click', () => { libraryBrowseInput = input; browseDirectory(input.value.trim()); });
-    const remove = node('button', 'icon-button library-path-remove'); remove.type = 'button'; remove.append(icon('close')); remove.title = '移除此目录'; remove.addEventListener('click', () => { if ($$('.library-path-row', $('#library-paths')).length < 2) return; if (libraryBrowseInput === input) { libraryBrowseInput = null; libraryBrowseRequest += 1; $('#directory-picker').hidden = true; } row.remove(); syncLibraryPathRows(); });
-    row.append(input, browse, remove); $('#library-paths').append(row); syncLibraryPathRows(); if (focus) input.focus();
+    const row = node('div', 'library-path-row');
+    const select = node('select', 'library-source');
+    select.setAttribute('aria-label', '存储来源');
+    const current = path.startsWith('dav://') ? path.split('/').slice(0, 3).join('/') : '';
+    updateSourceOptions(select, current);
+    const field = node('input', 'library-path-input');
+    field.required = true;
+    field.autocomplete = 'off';
+    const browse = node('button', 'button button-secondary library-path-browse');
+    browse.type = 'button';
+    browse.append(icon('folder'), document.createTextNode('浏览'));
+    const remove = node('button', 'icon-button library-path-remove');
+    remove.type = 'button';
+    remove.append(icon('close'));
+    remove.title = '移除此目录';
+    row.append(select, field, browse, remove);
+    $('#library-paths').append(row);
+    row.sourceControl = window.GravelleFormSelect.mount(select);
+    const input = boardControls.mountTextField(field);
+    input.value = displayDirectory(path);
+    input.placeholder = current ? '选择网盘文件夹' : '输入或浏览本地目录';
+    let selected = current;
+    const drafts = new Map();
+    function validatePath() {
+      const value = input.value.trim();
+      input.setCustomValidity(!value ? '请填写或选择文件夹路径。' :
+        value.startsWith('dav://') ? '请通过存储来源选择网盘，只填写文件夹路径。' : '');
+    }
+    select.addEventListener('change', () => {
+      clearDirectoryPicker();
+      drafts.set(selected, input.value);
+      selected = select.value;
+      input.value = drafts.get(selected) ?? (selected ? '' : state.rootPath);
+      input.placeholder = selected ? '选择网盘文件夹' : '输入或浏览本地目录';
+      validatePath();
+      syncLibraryPathRows();
+      if (selected && !input.value) browseLibraryRow(row);
+    });
+    input.addEventListener('input', () => {
+      if (libraryBrowseRow === row) clearDirectoryPicker();
+      validatePath();
+    });
+    browse.addEventListener('click', () => browseLibraryRow(row));
+    remove.addEventListener('click', () => {
+      disposeLibraryPath(row);
+      syncLibraryPathRows();
+    });
+    syncLibraryPathRows();
+    if (focus) requestAnimationFrame(() => { if (row.isConnected) row.sourceControl.focus(); });
+    return row;
+  }
+  function updateCloudScanHint() {
+    const interval = Number($('#library-cloud-interval').value);
+    $('#library-cloud-scan-hint').textContent = interval === 0
+      ? '只在保存媒体库或手动扫描时检查网盘，启动时跳过。'
+      : interval === -1 ? '启动时检查网盘，之后按「性能设置」中的自动扫描间隔检查。'
+      : '从上次网盘扫描结束后计时，独立于全局自动扫描间隔。';
   }
   function renderLibraryAuthors(selected = '') {
     const select = $('#library-author'); const choices = [node('option', '', '不设置默认模特')]; choices[0].value = '';
@@ -2280,10 +2530,19 @@
     $('label[for="library-name"]').firstChild.textContent = label + '名称 ';
     $('#library-name').placeholder = type === 'magazine' ? '例如：FRIDAY' : '例如：模特名 · 写真收藏';
     $('#library-name').value = library?.name || ''; $('#library-mode').value = library?.reading_mode || 'single';
-    $('#library-apply-reading-field span').textContent = `全部作品跟随${label}阅读设置`;
+    $('#library-apply-reading-label').textContent = `全部作品跟随${label}阅读设置`;
     renderLibraryCoverEditor();
     const direction = $('#library-direction'); direction.dataset.pagedDirection = ['ltr', 'rtl', 'ttb'].includes(library?.reading_direction) ? library.reading_direction : 'ltr'; updateLibraryReadingDirection();
-    libraryBrowseInput = null; libraryBrowseRequest += 1; $('#library-paths').replaceChildren(); const paths = library?.paths?.length ? library.paths : [library?.path || state.rootPath]; paths.forEach(path => addLibraryPath(path));
+    clearDirectoryPicker();
+    librarySources = null;
+    for (const row of $$('.library-path-row', $('#library-paths'))) disposeLibraryPath(row);
+    const paths = library?.paths?.length ? library.paths : [library?.path || state.rootPath];
+    const hasCloud = paths.some(path => path.startsWith('dav://'));
+    $('#library-cloud-interval').value = String(hasCloud ? library.webdav_scan_interval ?? -1 : 0);
+    $('#library-cloud-precache').checked = Boolean(hasCloud && library.webdav_precache);
+    updateCloudScanHint();
+    paths.forEach(path => addLibraryPath(path));
+    loadLibrarySources();
     $('#library-excludes').value = (library?.exclude_rules || []).join('\n');
     libraryScanOption ??= window.GravelleIndexControls.mountLibraryScanOption($('#library-incremental-scan'));
     libraryScanOption.update(!library || library.incremental_scan === true);
@@ -2331,13 +2590,23 @@
   async function browseDirectory(path) {
     if (!requireAccess()) return;
     const request = ++libraryBrowseRequest;
+    const select = $('.library-source', libraryBrowseRow);
+    $('#directory-source').textContent = select.selectedOptions[0].textContent;
+    $('#directory-current').textContent = '';
+    $('#directory-current').title = '';
+    $('#directory-roots-field').hidden = true;
     $('#directory-picker').hidden = false; $('#directory-list').replaceChildren(node('p', 'field-hint', '正在读取目录…')); $('#directory-error').hidden = true; $('#directory-select').disabled = true; $('#directory-parent').disabled = true; $('#directory-roots').disabled = true;
-    try { const data = await api('/api/directories?path=' + encodeURIComponent(path || state.rootPath)); if (request !== libraryBrowseRequest) return; state.directoryPath = data.path; $('#directory-current').textContent = data.path; $('#directory-current').title = data.path; $('#directory-select').disabled = false; $('#directory-parent').disabled = !data.parent; $('#directory-parent').dataset.path = data.parent || '';
-      const roots = (data.root_paths || [data.root_path || state.rootPath]).filter(value => typeof value === 'string' && value); const select = $('#directory-roots'); select.replaceChildren(...roots.map(root => { const option = node('option', '', root); option.value = root; return option; })); select.value = data.root_path || roots[0] || ''; select.disabled = false; $('#directory-roots-field').hidden = roots.length < 2;
+    $('#directory-picker').scrollIntoView({ block: 'nearest' });
+    try { const data = await api('/api/directories?path=' + encodeURIComponent(path || state.rootPath)); if (request !== libraryBrowseRequest) return; state.directoryPath = data.path; const visiblePath = displayDirectory(data.path); $('#directory-current').textContent = visiblePath; $('#directory-current').title = visiblePath; $('#directory-select').disabled = false; $('#directory-parent').disabled = !data.parent; $('#directory-parent').dataset.path = data.parent || '';
+      const roots = (data.root_paths || [data.root_path || state.rootPath]).filter(value => typeof value === 'string' && value); const select = $('#directory-roots'); select.replaceChildren(...roots.map(root => { const option = node('option', '', displayDirectory(root)); option.value = root; return option; })); select.value = data.root_path || roots[0] || ''; select.disabled = false; $('#directory-roots-field').hidden = roots.length < 2;
       const buttons = (data.directories || []).map(directory => { const button = node('button', 'directory-item'); button.type = 'button'; button.append(icon('folder'), node('span', '', directory.name), icon('right')); button.addEventListener('click', () => browseDirectory(directory.path)); return button; }); $('#directory-list').replaceChildren(...(buttons.length ? buttons : [node('p', 'field-hint', '没有子目录')]));
+      if (data.path.startsWith('dav://')) {
+        $('#directory-list').scrollTop = 0;
+        $('#directory-picker').scrollIntoView({ block: 'nearest' });
+      }
     } catch (error) {
       if (request !== libraryBrowseRequest) return;
-      if (path && path !== state.rootPath && [400, 403, 422].includes(error.status)) { await browseDirectory(''); if ($('#library-dialog').open) toast('原目录暂不可访问，请重新选择。'); return; }
+      if (path && !path.startsWith('dav://') && path !== state.rootPath && [400, 403, 422].includes(error.status)) { await browseDirectory(''); if ($('#library-dialog').open) toast('原目录暂不可访问，请重新选择。'); return; }
       $('#directory-list').replaceChildren(); $('#directory-error').textContent = error.message; $('#directory-error').hidden = false; $('#directory-roots').disabled = false;
     }
   }
@@ -2428,8 +2697,10 @@
   function renderDetail(book) {
     const layout = node('div', 'detail-layout'); const poster = makeCover(book, 'detail-poster', false); const info = node('div', 'detail-info');
     const label = libraryLabel(book);
-    const libraryLink = node('button', 'detail-library-link', book.library_name || label); libraryLink.type = 'button'; libraryLink.id = 'detail-library-link';
-    libraryLink.setAttribute('aria-label', `打开${label} ${book.library_name || ''}`);
+    const libraryName = book.library_name?.trim() || label;
+    const libraryLink = boardControls.createLibraryLink(libraryName, libraryIcon(book));
+    libraryLink.id = 'detail-library-link';
+    libraryLink.setAttribute('aria-label', libraryName === label ? `打开${label}` : `打开${label} ${libraryName}`);
     libraryLink.addEventListener('click', () => { $('#book-detail').close(); selectLibrary(book.library_id); });
     info.append(libraryLink, node('h2', '', book.title)); info.lastElementChild.id = 'detail-title';
     const facts = node('div', 'detail-facts'); if (['pdf', 'epub', 'rar'].includes(book.format)) facts.append(node('span', '', book.format.toUpperCase())); facts.append(node('span', '', book.release_date || '发布日期未设置'), node('span', '', `${book.page_count} 页`), node('span', '', `${modeLabels[book.reading_mode] || '单页'} · ${book.reading_mode === 'webtoon' ? '从上到下' : book.reading_direction === 'ttb' ? '上下翻页' : book.reading_direction === 'rtl' ? '从右到左' : '从左到右'}`)); info.append(facts);
@@ -2444,7 +2715,7 @@
     favorite.append(icon(book.favorite ? 'heart-filled' : 'heart'), node('span', '', book.favorite ? '已收藏' : '收藏'));
     favorite.id = 'detail-favorite'; favorite.setAttribute('aria-pressed', String(Boolean(book.favorite))); favorite.addEventListener('click', async () => { favorite.disabled = true; try { await toggleFavorite(book); } catch (error) { toast(error.message); favorite.disabled = false; } });
     const edit = node('button', 'button button-secondary', '编辑资料'); edit.id = 'detail-edit'; edit.addEventListener('click', () => showMetadataForm(book)); actions.append(read, favorite); if (can('edit_metadata')) actions.append(edit);
-    if (isAdmin()) { const share = node('button', 'button button-secondary', '分享'); share.id = 'detail-share'; share.addEventListener('click', () => sharingUI.showCreate(book)); actions.append(share); }
+    if (isAdmin() && book.format !== 'webdav') { const share = node('button', 'button button-secondary', '分享'); share.id = 'detail-share'; share.addEventListener('click', () => sharingUI.showCreate(book)); actions.append(share); }
     info.append(actions);
     if (isMagazine(book)) renderMagazineInfo(info, book.magazine_info || '');
     const history = node('div', 'detail-history'); history.append(node('h3', '', '阅读记录')); if (book.progress) history.append(node('p', '', `上次读到第 ${book.progress.page + 1} / ${book.page_count} 页`), node('small', '', `最近阅读 · ${formatDate(book.progress.updated_at, true)}`)); else history.append(node('p', 'detail-muted', '还没有阅读记录，翻开后会自动记录位置与时间。')); info.append(history);
@@ -2484,13 +2755,12 @@
     $('#metadata-mode').value = book.reading_mode_override || '';
     metadataDirectionValue = book.reading_direction_override || '';
     $('#metadata-direction').value = metadataDirectionValue;
-    $('#metadata-cover').max = book.page_count;
-    $('#metadata-cover').value = (book.cover_page || 0) + 1;
+    metadataCover.max = book.page_count;
+    metadataCover.value = (book.cover_page || 0) + 1;
     $('#metadata-cover-hint').textContent = `可选第 1–${book.page_count} 页`;
     $('#metadata-cover-source').value = book.cover_source === 'upload' ? 'upload' : 'page';
     $('#metadata-mode').closest('.form-columns').hidden = false;
     $('#metadata-cover-source option[value="page"]').textContent = '从作品内选页';
-    $('#metadata-model-search').value = '';
     $('#metadata-new-model').value = '';
     $('#metadata-new-model-row').hidden = true;
     $('#metadata-show-new-model').setAttribute('aria-expanded', 'false');
@@ -2513,11 +2783,21 @@
     }));
     if (!models.length) container.append(node('p', 'field-hint', query ? '未找到模特' : '暂无模特'));
   }
+  const metadataModelPicker = boardControls.mountModelPicker($('#metadata-models'), selected => {
+    state.selectedModels = selected;
+    updateMetadataModelCount();
+  });
+  function updateMetadataModelCount() {
+    const count = state.selectedModels.size;
+    $('#metadata-model-selection').textContent = count ? `已选 ${count} 位` : '可多选';
+  }
   function renderMetadataModels() {
-    renderModelOptions($('#metadata-models'), $('#metadata-model-search').value, state.selectedModels, () => {
-      $('#metadata-model-selection').textContent = `已选择 ${state.selectedModels.size} 位模特`;
-    });
-    $('#metadata-model-selection').textContent = `已选择 ${state.selectedModels.size} 位模特`;
+    const models = new Map(state.models.map(model => [String(model.id), model]));
+    for (const model of state.editingBook.models || []) {
+      if (!models.has(String(model.id))) models.set(String(model.id), model);
+    }
+    metadataModelPicker.update([...models.values()], state.selectedModels);
+    updateMetadataModelCount();
   }
   function updateMetadataReadingDirection() {
     const book = state.editingBook; if (!book) return;
@@ -2534,8 +2814,8 @@
     const upload = $('#metadata-cover-source').value === 'upload';
     $('#metadata-cover-page-field').hidden = upload;
     $('#metadata-cover-upload-field').hidden = !upload;
-    $('#metadata-cover').required = !upload;
-    $('#metadata-cover').disabled = upload;
+    metadataCover.required = !upload;
+    metadataCover.disabled = upload;
     const preview = $('#metadata-cover-preview');
     if (upload) {
       const existing = book.cover_source === 'upload';
@@ -2545,7 +2825,7 @@
       preview.alt = '上传的作品封面预览';
       $('#metadata-upload-status').textContent = metadataCoverUpload ? (metadataCoverUpload.pending ? '正在读取图片…' : `已选择 ${metadataCoverUpload.name}`) : existing ? '已上传封面' : 'JPG / PNG / WebP，最大 6 MB';
     } else {
-      const page = Math.max(1, Math.min(book.page_count, Number($('#metadata-cover').value) || 1)) - 1;
+      const page = Math.max(1, Math.min(book.page_count, Number(metadataCover.value) || 1)) - 1;
       preview.hidden = false;
       preview.src = book.cover_source !== 'upload' && page === (book.cover_page || 0) ? `${bookUrl(book.id)}/cover?v=${encodeURIComponent(book.cover_version || book.cover_revision || '')}` : pageUrl(book, page, 800);
       preview.alt = `作品第 ${page + 1} 页封面预览`;
@@ -2642,7 +2922,7 @@
     const mount = window.GravelleFormSelect?.mount;
     if (!mount) return;
     for (const id of ['series-filter', 'sort', 'interface-skin', 'interface-theme', 'pref-fit', 'pref-theme',
-      'library-type', 'library-mode', 'library-direction', 'directory-roots', 'library-author',
+      'library-type', 'library-mode', 'library-direction', 'directory-roots', 'library-author', 'library-cloud-interval',
       'metadata-mode', 'metadata-direction', 'metadata-cover-source']) {
       mount($('#' + id));
     }
@@ -2697,31 +2977,61 @@
   function changeReaderSetting(key, value) {
     if (!reader.book || !allowedPrefs[key]?.includes(value)) return;
     if (key === 'direction' && (state.prefs.mode === 'webtoon' || (state.prefs.mode === 'double' && value === 'ttb'))) return;
-    const bookId = reader.book.id;
     const field = key === 'mode' ? 'reading_mode' : 'reading_direction';
-    const generation = authGeneration;
     savePref(key, value);
-    reader.book[field] = value; reader.book.reading_preferences = { ...reader.book.reading_preferences, [field]: value };
+    reader.book[field] = value;
     reader.book.reading_direction = readerDirection();
     reader.book.reading_direction_stored = state.prefs.direction;
-    const cached = state.books.find(book => book.id === bookId);
-    if (cached) { cached[field] = value; cached.reading_preferences = { ...cached.reading_preferences, [field]: value }; cached.reading_direction = reader.book.reading_direction; cached.reading_direction_stored = state.prefs.direction; }
+    saveBookPreference(field, value);
     applyReaderPrefs();
     reader.wheelPager.reset();
     if (key === 'mode') setReaderMode();
     else if (state.prefs.mode !== 'webtoon') renderPage();
     scheduleReaderChrome();
-    // Serialize settings independently from progress so rapid changes end with
-    // the last selected value, even when a previous request is still in flight.
+  }
+
+  function changeSpreadSetting(field, checked) {
+    if (!reader.book) return;
+    saveBookPreference(field, checked);
+    if (readerMode() === 'double') setReaderMode();
+  }
+
+  function saveBookPreference(field, value) {
+    const book = reader.book;
+    book.reading_preferences = { ...book.reading_preferences, [field]: value };
+    const cached = state.books.find(item => item.id === book.id);
+    if (cached) {
+      cached.reading_preferences = book.reading_preferences;
+      cached.reading_mode = book.reading_mode;
+      cached.reading_direction = book.reading_direction;
+      cached.reading_direction_stored = book.reading_direction_stored;
+    }
+    reader.pendingSettings[field] = value;
+    flushBookPreferences();
+  }
+
+  function flushBookPreferences() {
+    const { book, pendingSettings } = reader;
+    const bookId = book.id;
+    const generation = authGeneration;
+    // Queue by book. Only clear acknowledged changes so a later toggle also
+    // retries earlier unsaved fields without overwriting unrelated preferences.
     const previous = reader.settingsChains.get(bookId) || Promise.resolve();
     const operation = previous.catch(() => {}).then(async () => {
       if (generation !== authGeneration || !state.session?.authenticated) return;
+      const changes = { ...pendingSettings };
+      if (!Object.keys(changes).length) return;
       try {
-        await post(bookUrl(bookId) + '/reading-preferences', { [field]: value }, { keepalive: true });
-        if (reader.open && reader.book?.id === bookId) clearReaderMessage('settings-error');
+        await post(bookUrl(bookId) + '/reading-preferences', changes, { keepalive: true });
+        for (const [field, value] of Object.entries(changes)) {
+          if (pendingSettings[field] === value) delete pendingSettings[field];
+        }
+        if (reader.open && reader.book === book) clearReaderMessage('settings-error');
       } catch (error) {
-        if (error.status !== 401) {
-          if (reader.open && reader.book?.id === bookId) readerMessage('阅读设置未保存：' + error.message, 'settings-error', '重试保存', () => changeReaderSetting(key, value));
+        if (error.status !== 401 && generation === authGeneration) {
+          if (reader.open && reader.book === book) readerMessage('阅读设置未保存：' + error.message, 'settings-error', '重试保存', () => {
+            if (reader.book === book) flushBookPreferences();
+          });
           else toast('阅读设置未能保存：' + error.message);
         }
       }
@@ -2749,6 +3059,7 @@
     ['mode', 'fit'].forEach(key => { $('#reader-' + key).value = state.prefs[key]; });
     $('#reader-mode').disabled = !reader.book;
     $('#reader-fit').disabled = !reader.book;
+    $('#reader-menu-toggle').disabled = !reader.book;
     $('#reader-direction').disabled = scroll || !reader.book;
     $('#reader-direction-vertical').hidden = state.prefs.mode === 'double';
     $('#reader-direction-vertical').disabled = state.prefs.mode === 'double';
@@ -2799,7 +3110,7 @@
     clearReaderMessage();
     $('#reader-title').textContent = book.title;
     $('#reader-series').textContent = book.series || '独立作品';
-    $('#page-image-wrap').replaceChildren(makeLoading('正在打开作品…'));
+    $('#page-image-wrap').replaceChildren(readerLoading('正在打开作品…'));
     $('#paged-view').hidden = false;
     $('#scroll-view').hidden = true;
     $('#page-input').value = '';
@@ -2819,13 +3130,15 @@
       if (!reader.open || token !== reader.token) return;
       if (!latest.page_count) throw new ApiError(latest.format === 'pdf' ? '这个 PDF 暂时没有可阅读的页面。' : '这个文件夹里暂时没有可阅读的图片。', 404);
       reader.book = latest;
+      reader.pendingSettings = {};
       if (reader.endSequence?.libraryId !== String(latest.library_id)) reader.endSequence = End.readingSequence(state.books, latest, librarySort(latest.library_id));
       const library = state.libraries.find(item => String(item.id) === String(latest.library_id));
       state.prefs.mode = latest.reading_mode || library?.reading_mode || 'single';
       state.prefs.direction = Users.readingDirection(latest, library);
       reader.sizes = Array.from({ length: latest.page_count }, (_, index) => Model.pageDimensions(latest.page_sizes?.[index]) || {});
-      reader.coverAlone = true; reader.offset = false;
-      $('#cover-alone').checked = true; $('#spread-offset').checked = false;
+      const { coverAlone, offset } = readerSpreadOptions();
+      $('#cover-alone').checked = coverAlone;
+      $('#spread-offset').checked = offset;
       setReaderSpreadOptions(false);
       toggleChapters(false); $('#reader-help-panel').hidden = true;
       applyReaderPrefs(); renderChapters();
@@ -2856,6 +3169,19 @@
     loading.setAttribute('role', 'status');
     loading.append(node('span', 'spinner'), node('span', '', text));
     return loading;
+  }
+
+  let readerLoadingView;
+  function readerLoading(text) {
+    if (!readerLoadingView) {
+      readerLoadingView = node('div', 'page-loading');
+      readerLoadingView.setAttribute('role', 'status');
+      const spinner = node('span', 'reader-spinner');
+      readerLoadingView.append(spinner, node('span'));
+      window.GravelleIndexControls.mountSpinner(spinner, 'xl');
+    }
+    readerLoadingView.lastElementChild.textContent = text;
+    return readerLoadingView;
   }
 
   function makePageError(text, retry) {
@@ -2898,14 +3224,18 @@
   // Keep the saved direction separate from the current mode's display fallback.
   function readerDirection() { return Model.effectiveDirection(state.prefs.mode, state.prefs.direction); }
   function verticalPaging() { return state.prefs.mode === 'single' && readerDirection() === 'ttb'; }
-  function pagingBlocked() { return !reader.book || reader.endOverlay || reader.loadedPage === null || reader.turnAnimations.some(animation => animation.playState === 'running') || (window.visualViewport?.scale || 1) > 1.01; }
+  function pagingBlocked() { return !reader.book || reader.endOverlay || reader.turnAnimations.some(animation => animation.playState === 'running') || (window.visualViewport?.scale || 1) > 1.01; }
 
   function rebuildSpreads() {
     reader.effective = readerMode();
     reader.spreads = reader.effective === 'double' ? doublePageSpreads() : Array.from({ length: reader.book.page_count }, (_, index) => [index]);
   }
 
-  function doublePageSpreads() { return Model.buildSpreads(reader.sizes, { coverAlone: reader.coverAlone, offset: reader.offset }); }
+  function readerSpreadOptions() {
+    const prefs = reader.book?.reading_preferences;
+    return { coverAlone: prefs?.cover_alone !== false, offset: prefs?.spread_offset !== false };
+  }
+  function doublePageSpreads() { return Model.buildSpreads(reader.sizes, readerSpreadOptions()); }
 
   function currentSpread() {
     if (!reader.book) return [];
@@ -2939,11 +3269,16 @@
     if (!reader.book || !reader.open) return;
     const token = reader.token;
     const epoch = ++reader.epoch;
-    const book = reader.book;
     const spread = currentSpread();
     const wrap = $('#page-image-wrap');
-    cancelPageTurn(Boolean(dragOffset));
-    const outgoing = turnSide && $('img', wrap) ? wrap.cloneNode(true) : null;
+    // Animate a ready spread without flashing a loader. A cache miss commits
+    // the turn immediately, even when a speculative preload is still running.
+    const ready = spread.every(index => {
+      const entry = reader.pageCache.peek(index);
+      return entry?.loaded && entry.width >= readerPageWidth(index);
+    });
+    cancelPageTurn(ready && Boolean(dragOffset));
+    const outgoing = ready && turnSide && $('img', wrap) ? wrap.cloneNode(true) : null;
     if (outgoing) {
       outgoing.style.translate = '';
       outgoing.style.top = -$('#reader-viewport').scrollTop + 'px';
@@ -2952,8 +3287,11 @@
       if (dragOffset) wrap.style.translate = `${dragOffset}px`;
     }
     reader.loadedPage = null;
-    if (!outgoing) wrap.replaceChildren(makeLoading('正在加载第 ' + spread.map(index => index + 1).join('、') + ' 页'));
-    if (!outgoing) $('#reader-viewport').scrollTop = 0;
+    if (!ready) {
+      wrap.dataset.pages = spread.length;
+      wrap.replaceChildren(readerLoading('第 ' + spread.map(index => index + 1).join('、') + ' 页加载中…'));
+      $('#reader-viewport').scrollTop = 0;
+    }
     try {
       const pendingImages = spread.map(index => loadReaderImage(index));
       configureReaderCache([...spread, ...$$('img', wrap).map(image => Number(image.dataset.page))]);
@@ -3019,7 +3357,7 @@
       reader.preloads.push(value); loadReaderImage(value).catch(() => {});
     });
     configureReaderCache(protectedPages);
-    if (!verticalPaging() && matchMedia('(any-pointer: fine)').matches) mousePager.prepare();
+    if (!verticalPaging() && window.PointerEvent) mousePager.prepare();
   }
 
   function previewReaderNeighbor(delta) {
@@ -3066,7 +3404,14 @@
     entry.promise = new Promise((resolve, reject) => {
       let settled = false;
       entry.cancel = () => { image.onload = null; image.onerror = null; image.removeAttribute('src'); if (reader.pdfUpgrades.get(index) === entry) reader.pdfUpgrades.delete(index); if (!settled) { settled = true; reject(new Error('图片加载已取消。')); } };
-      image.onload = () => {
+      image.onload = async () => {
+        // Download completion can precede decoding by several frames on large
+        // pages. Keep the loader visible until the image can actually paint.
+        if (image.decode) {
+          try { await image.decode(); }
+          catch (_) { if (!settled) image.onerror?.(); return; }
+          if (settled) return;
+        }
         settled = entry.loaded = true; entry.bytes = Performance.decodedImageBytes({ width: image.naturalWidth, height: image.naturalHeight });
         if (reader.book?.id === book.id) reader.sizes[index] = { width: image.naturalWidth, height: image.naturalHeight };
         if (upgrade && reader.pdfUpgrades.get(index) === entry) {
@@ -3609,93 +3954,31 @@
   $('#manage-users').addEventListener('click', showUsersList);
   ['users-close', 'users-done'].forEach(id => $('#' + id).addEventListener('click', () => { if (!userManagement.busy) $('#users-dialog').close(); }));
   $('#users-dialog').addEventListener('cancel', event => { if (userManagement.busy) event.preventDefault(); });
-  $('#my-libraries-none').addEventListener('click', () => {
-    if (!state.session?.authenticated || visibleLibraries.busy || visibleLibraries.loading || !visibleLibraries.loaded) return;
-    visibleLibraries.selected.clear(); visibleLibraries.dirty = true; renderVisibleLibraries();
-  });
-  $('#my-libraries-all').addEventListener('change', event => {
-    if (!state.session?.authenticated || visibleLibraries.busy || visibleLibraries.loading || !visibleLibraries.loaded) return;
-    visibleLibraries.selected = new Set(event.target.checked ? visibleLibraries.libraries.map(library => String(library.id)) : []);
-    visibleLibraries.dirty = true; renderVisibleLibraries();
-  });
   $('#user-create').addEventListener('click', () => showUserForm());
-  $('#user-close').addEventListener('click', () => { if (!userManagement.busy) $('#user-dialog').close(); });
-  $('#user-dialog').addEventListener('cancel', event => { if (userManagement.busy) event.preventDefault(); });
-  $('#user-dialog').addEventListener('close', () => { $('#user-password').value = ''; $('#user-password-confirm').value = ''; $('#user-error').hidden = true; userManagement.editingId = null; });
-  ['basic', 'permissions'].forEach(tab => $('#user-tab-' + tab).addEventListener('click', () => { if (!userManagement.busy) setUserTab(tab); }));
-  $('#user-dialog .profile-tabs').addEventListener('keydown', event => { if (event.target.closest('.board-tabs-host') || userManagement.busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); setUserTab(event.key === 'Home' ? 'basic' : event.key === 'End' ? 'permissions' : $('#user-basic').hidden ? 'basic' : 'permissions', true); });
-  $('#user-libraries-all').addEventListener('change', event => { if (userManagement.busy) return; $$('#user-libraries input').forEach(input => { input.checked = event.target.checked; }); syncUserLibrarySelection(); });
-  $('#user-libraries-none').addEventListener('click', () => { if (userManagement.busy) return; $$('#user-libraries input').forEach(input => { input.checked = false; }); syncUserLibrarySelection(); });
-  $('#user-form').addEventListener('submit', async event => {
-    event.preventDefault(); if (!requireAccess() || userManagement.busy) return;
-    const generation = userManagement.generation; $('#user-error').hidden = true;
-    try {
-      const payload = Users.payload({ username: $('#user-username').value, password: $('#user-password').value, password_confirm: $('#user-password-confirm').value, enabled: $('#user-enabled').checked, library_ids: $$('#user-libraries input:checked').map(input => input.value) }, { creating: userManagement.editingId === null, libraries: userManagement.libraries });
-      const id = userManagement.editingId; const changedPassword = Boolean(payload.password); setUserBusy(true);
-      await post('/api/users' + (id === null ? '' : '/' + encodeURIComponent(id)), payload);
-      if (generation !== userManagement.generation) return;
-      $('#user-dialog').close(); userManagement.loaded = false; await loadUsers(true); toast(id === null ? '用户已创建。' : changedPassword ? '用户资料与密码已更新，其登录已失效。' : '用户资料已更新。');
-    } catch (error) { if (generation === userManagement.generation && error.status !== 401) { if (error.field) setUserTab('basic'); $('#user-error').textContent = error.message; $('#user-error').hidden = false; if (error.field) $('#user-' + error.field)?.focus(); } }
-    finally { if (generation === userManagement.generation) setUserBusy(false); }
-  });
-  $('#user-delete').addEventListener('click', async () => {
-    if (!requireAccess() || userManagement.busy) return;
-    const id = userManagement.editingId; const user = userManagement.users.find(item => String(item.id) === String(id));
-    if (!Users.canManage(user)) return;
-    const generation = userManagement.generation;
-    if (!await confirmRemoval('users', 1, user.username) || generation !== userManagement.generation) return;
-    setUserBusy(true); $('#user-error').hidden = true;
-    try { await post('/api/users/' + encodeURIComponent(id) + '/delete', {}); if (generation !== userManagement.generation) return; $('#user-dialog').close(); userManagement.loaded = false; await loadUsers(true); toast('用户及其个人记录已删除，共享资料和源文件保留。'); }
-    catch (error) { if (generation === userManagement.generation && error.status !== 401) { $('#user-error').textContent = error.message; $('#user-error').hidden = false; } }
-    finally { if (generation === userManagement.generation) setUserBusy(false); }
-  });
   $('#edit-profile').addEventListener('click', showProfileForm);
-  ['basic', 'permissions'].forEach(tab => $('#profile-tab-' + tab).addEventListener('click', () => { if (!profileMutationBusy) setProfileTab(tab); }));
-  $('#profile-dialog .profile-tabs').addEventListener('keydown', event => { if (event.target.closest('.board-tabs-host') || profileMutationBusy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); setProfileTab(event.key === 'Home' ? 'basic' : event.key === 'End' ? 'permissions' : $('#profile-basic').hidden ? 'basic' : 'permissions', true); });
-  $('#profile-close').addEventListener('click', () => { if (!profileMutationBusy) $('#profile-dialog').close(); });
-  $('#profile-dialog').addEventListener('cancel', event => { if (profileMutationBusy) event.preventDefault(); });
-  $('#profile-dialog').addEventListener('close', () => { profileFormGeneration += 1; clearAvatarEdit('profile'); discardVisibilityDraft(); setProfileBusy(false); ['profile-current-password', 'profile-password', 'profile-password-confirm'].forEach(id => { $('#' + id).value = ''; }); });
-  $('#profile-form').addEventListener('submit', async event => {
-    event.preventDefault(); if (profileMutationBusy || !state.session?.authenticated) return;
-    const generation = profileFormGeneration; let savingPart = 'basic'; $('#profile-error').hidden = true;
-    try {
-      const payload = Users.profilePayload({ username: $('#profile-username').value, current_password: $('#profile-current-password').value, password: $('#profile-password').value, password_confirm: $('#profile-password-confirm').value }, avatarPayload('profile'));
-      const profile = payload.username !== state.session.user.username || payload.password || payload.avatar_upload || payload.avatar_reset ? payload : null;
-      if (visibleLibraries.dirty && (!visibleLibraries.loaded || visibleLibraries.loading)) { savingPart = 'permissions'; throw new Error('写真库设置尚未加载，请重试读取后保存。'); }
-      const visibility = visibleLibraries.dirty ? Users.visibilityPayload([...visibleLibraries.selected], visibleLibraries.libraries) : null;
-      setProfileBusy(true);
-      const ensureCurrent = () => { if (generation !== profileFormGeneration || !state.session?.authenticated) throw new ApiError('账户已切换。', 401); };
-      await Users.saveChanges({ profile, visibility,
-        saveProfile: data => { savingPart = 'basic'; return post('/api/profile', data); },
-        saveVisibility: data => { savingPart = 'permissions'; return post('/api/my-libraries', data); },
-        onProfileSaved: session => { ensureCurrent(); state.session = session; activeUser = session.user; $('#profile-username').value = session.user.username; beginAvatarEdit('profile', session.user); ['profile-current-password', 'profile-password', 'profile-password-confirm'].forEach(id => { $('#' + id).value = ''; }); renderAccount(); setProfileBusy(true); },
-        onVisibilitySaved: result => { ensureCurrent(); visibleLibraries.libraries = result.libraries || []; visibleLibraries.selected = new Set(visibleLibraries.libraries.filter(library => library.visible).map(library => String(library.id))); visibleLibraries.dirty = false; resetSelection(); }
-      });
-      ensureCurrent(); await refreshLibrary(); ensureCurrent(); setProfileBusy(false); $('#profile-dialog').close(); toast('用户信息已保存。');
-    } catch (error) {
-      if (generation !== profileFormGeneration || !state.session?.authenticated) return;
-      if (error.status === 401) {
-        try { const session = await api('/api/session'); if (!session.authenticated) { handleUnauthorized(); return; } if (String(session.user?.id) !== String(activeUser?.id)) { state.session = session; showLibrary(); return; } state.session = session; }
-        catch (_) { if (!state.session?.authenticated) return; }
-      }
-      if (generation !== profileFormGeneration) return;
-      setProfileTab(error.field ? 'basic' : savingPart);
-      $('#profile-error').textContent = error.profileSaved ? '个人资料已保存，写真库显示未保存：' + error.message : error.message; $('#profile-error').hidden = false;
-      if (error.field) $('#profile-' + error.field)?.focus();
-    } finally { if (generation === profileFormGeneration) setProfileBusy(false); }
-  });
   $('#create-library').addEventListener('click', () => showLibraryForm());
   $('#home-all-libraries').addEventListener('click', () => navigate('libraries'));
   $('#home-all-magazines').addEventListener('click', () => navigate('magazines'));
   ['selection-manage', 'selection-toggle'].forEach(id => $('#' + id).addEventListener('click', () => {
     if (selection.busy || !Batch.kind(state.view, isAdmin())) return;
     selection.enabled = !selection.enabled; selection.ids.clear(); renderSelection();
+    if (state.view === 'models') renderModels();
     if (!selection.enabled) $('#selection-manage').focus({ preventScroll: true });
   }));
   $('#selection-all').addEventListener('click', () => {
     if (selection.busy) return;
-    const items = selectionItems(); const all = items.every(item => selection.ids.has(String(item.id)));
-    items.forEach(item => { if (all) selection.ids.delete(String(item.id)); else selection.ids.add(String(item.id)); }); renderSelection();
+    const items = selectionItems();
+    const limitModels = state.view === 'models' && items.length > 500;
+    const clear = limitModels ? selection.ids.size > 0 : selection.ids.size === items.length;
+    selection.ids = new Set(clear ? [] : (limitModels ? items.slice(0, 500) : items).map(item => String(item.id)));
+    renderSelection();
+  });
+  $('#selection-unused').addEventListener('click', () => {
+    if (!selection.enabled || selection.busy || Batch.kind(state.view, isAdmin()) !== 'models') return;
+    const unused = Batch.unusedModels(state.models);
+    selection.ids = new Set(unused.slice(0, 500).map(model => String(model.id)));
+    if (unused.length > 500) toast('已选前 500 位未使用的模特，其余可分批移除。');
+    renderSelection();
   });
   ['models', 'remove', 'scan', 'favorite', 'random'].forEach(action => $('#selection-' + action).addEventListener('click', () => batchAction(action)));
   $('#selection-order').addEventListener('click', openLibraryOrder);
@@ -3725,10 +4008,14 @@
   $('#remove-confirm').addEventListener('click', () => finishRemoval(true));
   $('#remove-dialog').addEventListener('cancel', event => { event.preventDefault(); finishRemoval(false); });
   $('#remove-dialog').addEventListener('close', () => finishRemoval(false));
-  ['profile', 'model'].forEach(kind => {
-    $('#' + kind + '-avatar-upload').addEventListener('change', event => readAvatarEdit(kind, event.target.files[0]));
-    $('#' + kind + '-avatar-reset').addEventListener('click', () => resetAvatarEdit(kind));
+  const modelAvatarInput = $('#model-avatar-upload');
+  const chooseModelAvatar = file => readAvatarEdit('model', file);
+  boardControls?.mountFileUpload?.(modelAvatarInput, {
+    variant: 'avatar', target: $('#model-avatar-picker'), preview: $('#model-avatar-preview'),
+    label: '上传头像', description: $('#model-avatar-hint').textContent, onSelect: chooseModelAvatar
   });
+  modelAvatarInput.addEventListener('change', () => chooseModelAvatar(modelAvatarInput.files[0]));
+  $('#model-avatar-reset').addEventListener('click', resetModelAvatar);
   $('#model-dialog').addEventListener('close', () => clearAvatarEdit('model'));
   $('#model-avatar-regenerate').addEventListener('click', regenerateModelAvatar);
   $('#edit-model').addEventListener('click', () => showModelForm(currentModel()));
@@ -3739,14 +4026,46 @@
   });
   $('#nav-backdrop').addEventListener('click', () => { $('#sidebar').classList.remove('is-open'); $('#nav-backdrop').hidden = true; $('#nav-toggle').setAttribute('aria-expanded', 'false'); });
   $('#library-dialog-close').addEventListener('click', () => $('#library-dialog').close());
-  $('#library-dialog').addEventListener('close', () => { libraryFormGeneration += 1; libraryBrowseRequest += 1; });
+  $('#library-dialog').addEventListener('close', () => {
+    if ($('#library-dialog').open) return;
+    libraryFormGeneration += 1; sourceRequest++; clearDirectoryPicker(); librarySources = [];
+    for (const row of $$('.library-path-row', $('#library-paths'))) disposeLibraryPath(row);
+  });
   $('#library-type').addEventListener('change', updateLibraryTypeFields);
   $('#library-mode').addEventListener('change', updateLibraryReadingDirection);
+  $('#library-cloud-interval').addEventListener('change', updateCloudScanHint);
   $('#library-direction').addEventListener('change', event => { if (!event.target.disabled) event.target.dataset.pagedDirection = event.target.value; });
   $('#library-add-path').addEventListener('click', () => { if ($$('.library-path-row', $('#library-paths')).length < 20) addLibraryPath('', true); });
   $('#directory-parent').addEventListener('click', event => browseDirectory(event.currentTarget.dataset.path));
   $('#directory-roots').addEventListener('change', event => browseDirectory(event.currentTarget.value));
-  $('#directory-select').addEventListener('click', () => { if (libraryBrowseInput?.isConnected) libraryBrowseInput.value = state.directoryPath; $('#directory-picker').hidden = true; });
+  $('#webdav-connect').addEventListener('click', () => {
+    if (!requireAccess()) return;
+    const rows = $$('.library-path-row');
+    const target = rows.find(row => !$('.library-path-input', row).value.trim()) ||
+      (!state.editingLibrary && rows.length === 1 && librarySourcePath(rows[0]) === state.rootPath ? rows[0] : null);
+    if (!target && rows.length >= 20) { toast('单个媒体库最多添加 20 个目录。'); return; }
+    const generation = libraryFormGeneration;
+    storageUI.openEditor({ inline: true, onSaved(source) {
+      if (generation !== libraryFormGeneration || !$('#library-dialog').open) return;
+      sourceRequest++;
+      const refreshSources = !librarySources || !$('#library-source-error').hidden;
+      updateSources([...(librarySources || []).filter(s => s.id !== source.id), source]);
+      $('#library-source-error').hidden = true;
+      if (refreshSources) loadLibrarySources();
+      const select = $('.library-source', target || addLibraryPath());
+      select.value = 'dav://' + source.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    } });
+  });
+  $('#directory-select').addEventListener('click', () => {
+    if (!libraryBrowseRow?.isConnected) return;
+    const input = $('.library-path-input', libraryBrowseRow);
+    input.value = displayDirectory(state.directoryPath);
+    input.setCustomValidity('');
+    clearDirectoryPicker();
+    input.focus();
+  });
+  $('#directory-cancel').addEventListener('click', clearDirectoryPicker);
   $('#library-author').addEventListener('change', () => { const creating = $('#library-author').value === '__new__'; $('#library-author-new').hidden = !creating; $('#library-author-error').hidden = true; if (creating) $('#library-new-author').focus(); });
   $('#library-new-author').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); $('#library-create-author').click(); } });
   $('#library-create-author').addEventListener('click', async () => {
@@ -3768,13 +4087,21 @@
     if (!magazine && $('#library-author').value === '__new__') { $('#library-author-error').textContent = '请先新建模特，或从已有模特中选择一人。'; $('#library-author-error').hidden = false; $('#library-new-author').focus(); return; }
     const button = $('#library-save'); button.disabled = true; $('#library-form-error').hidden = true;
     const generation = authGeneration; const formGeneration = libraryFormGeneration;
-    const data = { name: $('#library-name').value.trim(), media_type: $('#library-type').value, paths: $$('.library-path-input', $('#library-paths')).map(input => input.value.trim()), reading_mode: $('#library-mode').value, reading_direction: $('#library-direction').dataset.pagedDirection || 'ltr', hide_date_prefix: $('#library-hide-date').checked, apply_reading_defaults: Boolean(state.editingLibrary && $('#library-apply-reading').checked), exclude_rules: $('#library-excludes').value.split(/\r?\n/).map(value => value.trim()).filter(value => value && !value.startsWith('#')), default_author_id: $('#library-author').value || null };
-    data.incremental_scan = libraryScanOption.value();
+    const data = { name: $('#library-name').value.trim(), media_type: $('#library-type').value, paths: $$('.library-path-row', $('#library-paths')).map(librarySourcePath), reading_mode: $('#library-mode').value, reading_direction: $('#library-direction').dataset.pagedDirection || 'ltr', hide_date_prefix: $('#library-hide-date').checked, apply_reading_defaults: Boolean(state.editingLibrary && $('#library-apply-reading').checked), exclude_rules: $('#library-excludes').value.split(/\r?\n/).map(value => value.trim()).filter(value => value && !value.startsWith('#')), default_author_id: $('#library-author').value || null };
+    data.incremental_scan = !$('#library-incremental-field').hidden && libraryScanOption.value();
+    if (!$('#library-cloud-settings').hidden) {
+      data.webdav_scan_interval = Number($('#library-cloud-interval').value);
+      data.webdav_precache = $('#library-cloud-precache').checked;
+    }
     if (magazine) delete data.default_author_id;
     try {
       if (generation !== authGeneration || !isAdmin() || formGeneration !== libraryFormGeneration || !$('#library-dialog').open) return;
       const result = await post('/api/libraries' + (state.editingLibrary ? '/' + encodeURIComponent(state.editingLibrary) : ''), data);
       if (state.refreshPromise) await state.refreshPromise;
+      if (generation !== authGeneration || formGeneration !== libraryFormGeneration || !$('#library-dialog').open) return;
+      // The edit button is available again before the next catalogue fetch completes.
+      const saved = state.libraries.find(item => item.id === result.library.id);
+      if (saved) Object.assign(saved, result.library);
       state.libraryId = String(result.library.id); state.query = ''; state.series = ''; $('#search').value = '';
       storePreference('library', state.libraryId);
       $('#library-dialog').close();
@@ -3838,21 +4165,25 @@
   });
   const releaseDatePicker = window.GravelleReleaseDatePicker?.enhance($('#metadata-release'));
   $('#metadata-close').addEventListener('click', () => $('#metadata-dialog').close());
-  $('#metadata-dialog').addEventListener('close', () => { metadataFormGeneration += 1; clearMetadataCoverUpload(); state.editingBook = null; });
-  $('#metadata-model-search').addEventListener('input', renderMetadataModels);
+  $('#metadata-dialog').addEventListener('close', () => { metadataFormGeneration += 1; metadataModelPicker.clear(); clearMetadataCoverUpload(); state.editingBook = null; });
   $('#metadata-show-new-model').addEventListener('click', () => {
     if (!requireAccess('manage_models')) return;
     const row = $('#metadata-new-model-row'); row.hidden = !row.hidden;
     $('#metadata-show-new-model').setAttribute('aria-expanded', String(!row.hidden));
-    if (!row.hidden) { if (!$('#metadata-new-model').value) $('#metadata-new-model').value = $('#metadata-model-search').value.trim(); $('#metadata-new-model').focus(); }
+    if (!row.hidden) { if (!$('#metadata-new-model').value) $('#metadata-new-model').value = metadataModelPicker.query(); $('#metadata-new-model').focus(); }
   });
   $('#metadata-new-model').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); $('#metadata-add-model').click(); } });
-  $('#metadata-model-search').addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
   $('#metadata-mode').addEventListener('change', updateMetadataReadingDirection);
   $('#metadata-direction').addEventListener('change', () => { if (!$('#metadata-direction').disabled) metadataDirectionValue = $('#metadata-direction').value; });
   $('#metadata-cover-source').addEventListener('change', updateCoverPreview);
-  $('#metadata-cover').addEventListener('input', updateCoverPreview);
-  $('#metadata-cover-upload').addEventListener('change', event => readMetadataCover(event.target.files[0]));
+  metadataCover.addEventListener('input', updateCoverPreview);
+  const coverInput = $('#metadata-cover-upload');
+  const coverTrigger = boardControls?.mountFileUpload?.(coverInput, { label: '选择封面', onSelect: readMetadataCover });
+  coverInput.addEventListener('change', () => {
+    const file = coverInput.files[0];
+    coverInput.value = '';
+    if (file) readMetadataCover(file);
+  });
   $('#metadata-add-model').addEventListener('click', async () => {
     if (!requireAccess('manage_models')) return;
     const name = $('#metadata-new-model').value.trim(); if (!name) { $('#metadata-new-model').focus(); return; }
@@ -3863,7 +4194,7 @@
       const existing = state.models.find(model => model.id === result.model.id); if (existing) Object.assign(existing, result.model); else state.models.push(result.model);
       state.models.sort((a, b) => collator.compare(a.name, b.name)); updateCounts();
       if (generation === metadataFormGeneration) {
-        state.selectedModels.add(String(result.model.id)); $('#metadata-new-model').value = ''; $('#metadata-model-search').value = '';
+        state.selectedModels.add(String(result.model.id)); $('#metadata-new-model').value = '';
         $('#metadata-new-model-row').hidden = true; $('#metadata-show-new-model').setAttribute('aria-expanded', 'false'); renderMetadataModels();
       }
     } catch (error) { if (generation === metadataFormGeneration) { $('#metadata-error').textContent = error.message; $('#metadata-error').hidden = false; } }
@@ -3875,10 +4206,10 @@
     const button = $('#metadata-save'); button.disabled = true; $('#metadata-error').hidden = true;
     try {
       const payload = { reading_mode: $('#metadata-mode').value || null, reading_direction: metadataDirectionValue || null, cover_source: $('#metadata-cover-source').value };
-      if (payload.cover_source === 'page') payload.cover_page = Number($('#metadata-cover').value) - 1;
+      if (payload.cover_source === 'page') payload.cover_page = Number(metadataCover.value) - 1;
       else if (metadataCoverUpload?.pending) throw new Error('正在读取封面图片，请稍后保存。');
       else if (metadataCoverUpload?.data) payload.cover_upload = { data: metadataCoverUpload.data };
-      else if (book.cover_source !== 'upload') { $('#metadata-cover-upload').focus(); throw new Error('请选择要上传的封面图片。'); }
+      else if (book.cover_source !== 'upload') { (coverTrigger || coverInput).focus(); throw new Error('请选择要上传的封面图片。'); }
       // Only changed fields become manual overrides; cover/title edits retain automatic import values.
       const title = $('#metadata-name').value.trim();
       if (title !== book.title) payload.title = title || null;
@@ -3989,8 +4320,8 @@
   $('#reader').addEventListener('pointerdown', event => {
     if (!$('#reader-menu').hidden && !event.target.closest('#reader-menu, #reader-menu-toggle')) setReaderSpreadOptions(false);
   }, true);
-  $('#cover-alone').addEventListener('change', event => { reader.coverAlone = event.target.checked; setReaderMode(); });
-  $('#spread-offset').addEventListener('change', event => { reader.offset = event.target.checked; setReaderMode(); });
+  $('#cover-alone').addEventListener('change', event => changeSpreadSetting('cover_alone', event.target.checked));
+  $('#spread-offset').addEventListener('change', event => changeSpreadSetting('spread_offset', event.target.checked));
   let resizeTimer;
   new ResizeObserver(fitLibraryNavigation).observe($('#side-nav'), { box: 'border-box' });
   new ResizeObserver(() => {
@@ -4177,13 +4508,11 @@
   });
 
   setupFormSelects();
-  const boardControls = window.GravelleBoardControls;
   if (boardControls) {
-    for (const input of $$('#search, #library-name-search, #metadata-model-search, #batch-model-search')) boardControls.mountSearch(input);
+    for (const input of $$('#search, #library-name-search, #batch-model-search')) boardControls.mountSearch(input);
     boardControls.mountTabs($('#search-tabs'), { showIndicator: false });
-    for (const tabs of $$('.profile-tabs')) boardControls.mountTabs(tabs, { showIndicator: false });
-    for (const input of $$('#user-enabled, #library-apply-reading, #library-hide-date, #batch-model-clear')) boardControls.mountToggle(input);
-    for (const input of $$('#cover-alone, #spread-offset')) boardControls.mountToggle(input, { control: 'switch' });
+    boardControls.mountToggle($('#batch-model-clear'));
+    for (const input of $$('#library-apply-reading, #library-hide-date, #library-cloud-precache, #cover-alone, #spread-offset')) boardControls.mountSwitch(input);
   }
   (async function init() {
     try {

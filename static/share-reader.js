@@ -20,8 +20,8 @@
       const allowed = name === 'theme' ? ['dark', 'light'] : choices[name].map(row => row[0]);
       result[name] = allowed.includes(value[name]) ? value[name] : allowed.includes(defaults[name]) ? defaults[name] : allowed[0];
     }
-    result.coverAlone = typeof value.coverAlone === 'boolean' ? value.coverAlone : true;
-    result.offset = typeof value.offset === 'boolean' ? value.offset : false;
+    result.coverAlone = value.coverAlone !== false;
+    result.offset = value.offset !== false;
     return result;
   }
   function create({ window: win = window, document: doc = document, fetch: request, crypto: decryptor } = {}) {
@@ -234,7 +234,10 @@
       failedPages.add(index);
       if (mode() !== 'webtoon') { showPageError(text); return; }
       const row = rows.get(index); if (!row) return;
-      const retry = element('button', 'button button-secondary', '重试第 ' + (index + 1) + ' 页'); retry.type = 'button';
+      const label = '重试第 ' + (index + 1) + ' 页';
+      const retry = win.GravelleShareButtons?.createActionButton('button button-secondary', label)
+        ?? element('button', 'button button-secondary', label);
+      retry.type = 'button';
       listening(retry, 'click', () => render(index)); row.replaceChildren(retry);
     }
     function calculateOffsets() {
@@ -297,7 +300,7 @@
       const keep = retainPages ? [page, nextIndex(-1), nextIndex(1)].flatMap(visiblePages) : [];
       clearMedia(keep);
       const version = sequence;
-      controls(); lastMode = mode(); wheel.reset(); message.hidden = false; messageText.textContent = '正在加载图片…'; pageRetry.hidden = true;
+      controls(); lastMode = mode(); wheel.reset(); message.hidden = false; messageText.textContent = '第 ' + visiblePages().map(index => index + 1).join('、') + ' 页加载中…'; pageRetry.hidden = true;
       const scrolling = mode() === 'webtoon'; paged.hidden = scrolling; scrollView.hidden = !scrolling;
       if (scrolling) { scrollRestoring = { index: page, within: 0 }; calculateOffsets(); syncScroll(false); viewport.scrollTop = offsets[page]; await pumpScroll(version); return; }
       if (!preserveTop) viewport.scrollTop = 0;
@@ -307,7 +310,7 @@
         message.hidden = true;
         if (dragFrom) dragAnimation = Model.animatePageOffset(host, dragFrom, 0, 200);
         savePosition();
-        if (!vertical() && win.matchMedia?.('(any-pointer: fine)')?.matches) mousePager.prepare();
+        if (!vertical() && win.PointerEvent) mousePager.prepare();
       }
       // Single pages remain direct children for exactly the same sizing rules.
       await Promise.all(pages.map((index, offset) => {

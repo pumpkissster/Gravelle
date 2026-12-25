@@ -15,6 +15,10 @@ class LibraryCoversFixture:
         self.root = data / "library-covers"
         self.root.mkdir(exist_ok=True)
         self.removed = []
+        self.precache_cancelled = False
+
+    def cancel_webdav(self):
+        self.precache_cancelled = True
 
     def cache_entries(self):
         return [dict(path=path, size=path.stat().st_size, modified=path.stat().st_mtime) for path in self.root.glob("*.jpg")]
@@ -112,6 +116,7 @@ class CacheManagerTests(TranscodingFixture):
         stranger.write_text("not owned", encoding="utf-8")
         before = self.source_hashes()
         result = self.cache.clear({"kind": "covers", "confirm": True})
+        self.assertTrue(self.library_covers.precache_cancelled)
         self.assertEqual(result["cleared"]["files"], 1)
         self.assertFalse(generated.exists())
         self.assertTrue(uploaded.exists())
